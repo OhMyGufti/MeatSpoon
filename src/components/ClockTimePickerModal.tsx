@@ -15,6 +15,7 @@ export interface ClockTimePickerModalProps {
   label?: string;
   initialDecimalHour: number;
   accentColor?: string;
+  isDark?: boolean;
   onConfirm: (decimalHour: number, formattedHHMM: string) => void;
   onCancel: () => void;
 }
@@ -102,6 +103,7 @@ export default function ClockTimePickerModal({
   label = 'Select Time',
   initialDecimalHour,
   accentColor = '#3B82F6',
+  isDark = true,
   onConfirm,
   onCancel,
 }: ClockTimePickerModalProps) {
@@ -285,10 +287,20 @@ export default function ClockTimePickerModal({
       >
         <TouchableOpacity
           activeOpacity={1}
-          style={styles.card}
+          style={[
+            styles.card,
+            !isDark && {
+              backgroundColor: '#FFFFFF',
+              borderColor: '#D1D5DB',
+            },
+          ]}
           onPress={() => {}}
         >
-          <Text style={styles.headerLabel}>{label}</Text>
+          <Text
+            style={[styles.headerLabel, !isDark && { color: '#6B7280' }]}
+          >
+            {label}
+          </Text>
 
           {/* Digital Header: HH : MM */}
           <View style={styles.digitalHeaderRow}>
@@ -297,6 +309,10 @@ export default function ClockTimePickerModal({
               onPress={() => setMode('hour')}
               style={[
                 styles.digitalTimeBox,
+                !isDark && {
+                  backgroundColor: '#F3F4F6',
+                  borderColor: '#D1D5DB',
+                },
                 mode === 'hour' && {
                   backgroundColor: `${accentColor}26`,
                   borderColor: accentColor,
@@ -306,6 +322,7 @@ export default function ClockTimePickerModal({
               <Text
                 style={[
                   styles.digitalTimeText,
+                  !isDark && { color: '#111827' },
                   mode === 'hour' && { color: accentColor },
                 ]}
               >
@@ -313,13 +330,21 @@ export default function ClockTimePickerModal({
               </Text>
             </TouchableOpacity>
 
-            <Text style={styles.digitalColon}>:</Text>
+            <Text
+              style={[styles.digitalColon, !isDark && { color: '#6B7280' }]}
+            >
+              :
+            </Text>
 
             <TouchableOpacity
               activeOpacity={0.8}
               onPress={() => setMode('minute')}
               style={[
                 styles.digitalTimeBox,
+                !isDark && {
+                  backgroundColor: '#F3F4F6',
+                  borderColor: '#D1D5DB',
+                },
                 mode === 'minute' && {
                   backgroundColor: `${accentColor}26`,
                   borderColor: accentColor,
@@ -329,6 +354,7 @@ export default function ClockTimePickerModal({
               <Text
                 style={[
                   styles.digitalTimeText,
+                  !isDark && { color: '#111827' },
                   mode === 'minute' && { color: accentColor },
                 ]}
               >
@@ -337,7 +363,7 @@ export default function ClockTimePickerModal({
             </TouchableOpacity>
           </View>
 
-          <Text style={styles.stepSubtitle}>
+          <Text style={[styles.stepSubtitle, !isDark && { color: '#6B7280' }]}>
             {mode === 'hour'
               ? 'Step 1: Pick Hour (24h)'
               : 'Step 2: Pick Minutes'}
@@ -345,7 +371,16 @@ export default function ClockTimePickerModal({
 
           {/* 24-Hour Analog Dial */}
           <View style={styles.dialWrapper}>
-            <View style={styles.dialCircle} {...dialPanResponder.panHandlers}>
+            <View
+              style={[
+                styles.dialCircle,
+                !isDark && {
+                  backgroundColor: '#F3F4F6',
+                  borderColor: '#D1D5DB',
+                },
+              ]}
+              {...dialPanResponder.panHandlers}
+            >
               {/* Clock Hand Line */}
               <View
                 pointerEvents="none"
@@ -405,6 +440,7 @@ export default function ClockTimePickerModal({
                         <Text
                           style={[
                             styles.outerHourText,
+                            !isDark && { color: '#111827' },
                             isSelected && styles.selectedNumberText,
                           ]}
                         >
@@ -437,6 +473,7 @@ export default function ClockTimePickerModal({
                         <Text
                           style={[
                             styles.innerHourText,
+                            !isDark && { color: '#4B5563' },
                             isSelected && styles.selectedNumberText,
                           ]}
                         >
@@ -467,6 +504,7 @@ export default function ClockTimePickerModal({
                       <Text
                         style={[
                           styles.outerHourText,
+                          !isDark && { color: '#111827' },
                           isSelected && styles.selectedNumberText,
                         ]}
                       >
@@ -482,11 +520,24 @@ export default function ClockTimePickerModal({
           {/* Bottom Action Row */}
           <View style={styles.actionsRow}>
             <TouchableOpacity
-              style={styles.cancelBtn}
+              style={[
+                styles.cancelBtn,
+                !isDark && {
+                  backgroundColor: '#F3F4F6',
+                  borderColor: '#D1D5DB',
+                },
+              ]}
               activeOpacity={0.8}
               onPress={onCancel}
             >
-              <Text style={styles.cancelBtnText}>Cancel</Text>
+              <Text
+                style={[
+                  styles.cancelBtnText,
+                  !isDark && { color: '#374151' },
+                ]}
+              >
+                Cancel
+              </Text>
             </TouchableOpacity>
 
             <TouchableOpacity

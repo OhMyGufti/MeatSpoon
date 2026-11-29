@@ -59,6 +59,8 @@ function renderGapSpacerRow(
   item: Extract<WidgetTimelineListItem, { kind: 'gap' }>,
   idx: number,
   showTimeAxis: boolean,
+  surfaceBg: `#${string}`,
+  mutedColor: `#${string}`,
   explicitGapHeightDp?: number
 ) {
   const gapHeight =
@@ -108,7 +110,7 @@ function renderGapSpacerRow(
           width: 18,
           height: 2,
           borderRadius: 1,
-          backgroundColor: '#374151',
+          backgroundColor: mutedColor,
         }}
       />
     </FlexWidget>
@@ -122,7 +124,7 @@ function renderGapSpacerRow(
         style={{
           width: 'match_parent',
           height: gapHeight,
-          backgroundColor: '#1E1E2E',
+          backgroundColor: surfaceBg,
         }}
       >
         {gapBody}
@@ -139,7 +141,7 @@ function renderGapSpacerRow(
         height: gapHeight,
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: '#1E1E2E',
+        backgroundColor: surfaceBg,
       }}
     >
       {/* Keep Side Time Axis Column clean across the gap */}
@@ -166,6 +168,8 @@ function renderEventItemRow(
   item: Extract<WidgetTimelineListItem, { kind: 'event' }>,
   idx: number,
   showTimeAxis: boolean,
+  surfaceBg: `#${string}`,
+  mutedColor: `#${string}`,
   explicitCardHeightDp?: number,
   rowPaddingVertical = 2
 ) {
@@ -294,7 +298,7 @@ function renderEventItemRow(
         style={{
           width: 'match_parent',
           paddingVertical: rowPaddingVertical,
-          backgroundColor: '#1E1E2E',
+          backgroundColor: surfaceBg,
         }}
       >
         {cardWithOptionalOverlay}
@@ -311,7 +315,7 @@ function renderEventItemRow(
         flexDirection: 'row',
         alignItems: 'center',
         paddingVertical: rowPaddingVertical,
-        backgroundColor: '#1E1E2E',
+        backgroundColor: surfaceBg,
       }}
     >
       {/* Slim Left Side Time Axis Column */}
@@ -333,7 +337,7 @@ function renderEventItemRow(
             text={lbl}
             maxLines={1}
             style={{
-              color: '#9CA3AF',
+              color: mutedColor,
               fontSize: 8.5,
               fontWeight: 'bold',
             }}
@@ -426,6 +430,14 @@ export function DailyScheduleWidget({
   const fitToLength = Boolean(snapshot?.widgetFitToLength);
   const hasEvents = timelineItems.some((item) => item.kind === 'event');
 
+  const headerBgColor = snapshot?.headerBgColor || '#111827';
+  const headerTextColor = snapshot?.headerTextColor || '#F9FAFB';
+  const headerSubTextColor = snapshot?.headerSubTextColor || '#93C5FD';
+  const surfaceBg = snapshot?.widgetSurfaceBg || '#161923';
+  const emptyCardBg = snapshot?.widgetEmptyCardBg || '#1E2230';
+  const bodyTextColor = snapshot?.widgetBodyTextColor || '#E5E7EB';
+  const mutedTextColor = snapshot?.widgetMutedTextColor || '#9CA3AF';
+
   const fittedHeights =
     fitToLength && hasEvents
       ? computeFittedItemHeights(
@@ -449,7 +461,7 @@ export function DailyScheduleWidget({
             flexDirection: 'row',
             alignItems: 'center',
             paddingVertical: fitToLength ? 2 : 4,
-            backgroundColor: '#1E1E2E',
+            backgroundColor: surfaceBg,
           }}
         >
           {showTimeAxis && (
@@ -477,6 +489,8 @@ export function DailyScheduleWidget({
         item,
         idx,
         showTimeAxis,
+        surfaceBg,
+        mutedTextColor,
         fittedHeights ? fittedHeights[idx] : undefined
       );
     }
@@ -485,6 +499,8 @@ export function DailyScheduleWidget({
       item,
       idx,
       showTimeAxis,
+      surfaceBg,
+      mutedTextColor,
       fittedHeights ? fittedHeights[idx] : undefined,
       fitToLength ? 1 : 2
     );
@@ -498,12 +514,12 @@ export function DailyScheduleWidget({
         height: 'match_parent',
         width: 'match_parent',
         flexDirection: 'column',
-        backgroundColor: '#1E1E2E',
+        backgroundColor: surfaceBg,
         borderRadius: 16,
         padding: 8,
       }}
     >
-      {/* Top Header Bar */}
+      {/* Top Header Bar (Styled with Primary App Color) */}
       <FlexWidget
         clickAction="OPEN_APP"
         style={{
@@ -511,7 +527,7 @@ export function DailyScheduleWidget({
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-between',
-          backgroundColor: '#111827',
+          backgroundColor: headerBgColor,
           borderRadius: 8,
           paddingHorizontal: 8,
           paddingVertical: 5,
@@ -523,7 +539,7 @@ export function DailyScheduleWidget({
           maxLines={1}
           truncate="END"
           style={{
-            color: '#F9FAFB',
+            color: headerTextColor,
             fontSize: 12,
             fontWeight: 'bold',
           }}
@@ -536,7 +552,7 @@ export function DailyScheduleWidget({
           }
           maxLines={1}
           style={{
-            color: '#93C5FD',
+            color: headerSubTextColor,
             fontSize: 10,
             fontWeight: 'bold',
           }}
@@ -552,7 +568,7 @@ export function DailyScheduleWidget({
             flexDirection: 'column',
             marginBottom: 5,
             flexGap: 3,
-            flexGapColor: '#1E1E2E',
+            flexGapColor: surfaceBg,
           }}
         >
           {pinnedTodayTasks.slice(0, 3).map((tsk) => (
@@ -604,7 +620,7 @@ export function DailyScheduleWidget({
             flexDirection: 'column',
             justifyContent: 'center',
             alignItems: 'center',
-            backgroundColor: '#181825',
+            backgroundColor: emptyCardBg,
             borderRadius: 10,
             padding: 10,
           }}
@@ -620,7 +636,7 @@ export function DailyScheduleWidget({
           <TextWidget
             text="No classes scheduled today"
             style={{
-              color: '#D1D5DB',
+              color: bodyTextColor,
               fontSize: 11,
               fontWeight: 'bold',
               textAlign: 'center',
@@ -629,7 +645,7 @@ export function DailyScheduleWidget({
           <TextWidget
             text="Tap to open MeatSpoon"
             style={{
-              color: '#9CA3AF',
+              color: mutedTextColor,
               fontSize: 9.5,
               textAlign: 'center',
               marginTop: 3,
@@ -644,7 +660,7 @@ export function DailyScheduleWidget({
             width: 'match_parent',
             flexDirection: 'column',
             justifyContent: 'space-between',
-            backgroundColor: '#1E1E2E',
+            backgroundColor: surfaceBg,
           }}
         >
           {timelineItems.map((item, idx) => renderTimelineItem(item, idx))}
@@ -654,7 +670,7 @@ export function DailyScheduleWidget({
           style={{
             height: 'match_parent',
             width: 'match_parent',
-            backgroundColor: '#1E1E2E',
+            backgroundColor: surfaceBg,
           }}
         >
           {timelineItems.map((item, idx) => renderTimelineItem(item, idx))}

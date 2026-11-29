@@ -26,4 +26,8 @@ export interface MoodleSyncProps {
     updatedDismissedIds?: string[]
   ) => void;
   onShowToast: (message: string, variant: 'success' | 'warning') => void;
+  isDark?: boolean;
+  primaryHeaderBg?: string;
+  onPrimaryText?: string;
+  onPrimarySubText?: string;
 }

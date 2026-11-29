@@ -74,7 +74,10 @@ async function handleAndroidWidgetTask(
         break;
       case 'FreeTimeWidget':
         renderWidget(
-          <FreeTimeWidget hasFreeTime={snapshot.hasFreeTimeInWindow} />
+          <FreeTimeWidget
+            hasFreeTime={snapshot.hasFreeTimeInWindow}
+            primaryColor={snapshot.primaryColor}
+          />
         );
         break;
       default:
@@ -129,7 +132,10 @@ export async function refreshAllWidgets(): Promise<void> {
       requestWidgetUpdate({
         widgetName: 'FreeTimeWidget',
         renderWidget: () => (
-          <FreeTimeWidget hasFreeTime={snapshot.hasFreeTimeInWindow} />
+          <FreeTimeWidget
+            hasFreeTime={snapshot.hasFreeTimeInWindow}
+            primaryColor={snapshot.primaryColor}
+          />
         ),
       }),
     ]);

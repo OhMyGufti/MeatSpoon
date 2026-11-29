@@ -1,6 +1,23 @@
 // src/utils/colorPalette.ts
 
 export type PaletteMode = 'analog' | 'golden-angle' | 'polychromatic';
+export type ThemeMode = 'light' | 'dark' | 'system';
+
+export const DEFAULT_PRIMARY_COLOR = '#1E2436';
+
+export const THEME_MODE_OPTIONS: {
+  id: ThemeMode;
+  label: string;
+  icon: string;
+}[] = [
+  { id: 'light', label: 'Light', icon: '☀️' },
+  { id: 'dark', label: 'Dark', icon: '🌙' },
+  { id: 'system', label: 'System', icon: '📱' },
+];
+
+export function isValidThemeMode(val: unknown): val is ThemeMode {
+  return val === 'light' || val === 'dark' || val === 'system';
+}
 
 export const DEFAULT_COLOR_PALETTE: string[] = [
   '#3B82F6', // Blue
@@ -205,3 +222,172 @@ export function generateCustomPaletteFromHex(
     return hslToHex(shiftedHue, s, l);
   });
 }
+
+/**
+ * Computes WCAG relative luminance (0..1) of a HEX color.
+ */
+export function getRelativeLuminance(hex: string): number {
+  const normalized = normalizeHexColor(hex) || DEFAULT_PRIMARY_COLOR;
+  const rSRGB = parseInt(normalized.slice(1, 3), 16) / 255;
+  const gSRGB = parseInt(normalized.slice(3, 5), 16) / 255;
+  const bSRGB = parseInt(normalized.slice(5, 7), 16) / 255;
+
+  const toLinear = (c: number) =>
+    c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+
+  const r = toLinear(rSRGB);
+  const g = toLinear(gSRGB);
+  const b = toLinear(bSRGB);
+
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/**
+ * Returns true if the given HEX color is light enough that dark text should be placed on top of it.
+ */
+export function isLightColor(hex: string): boolean {
+  return getRelativeLuminance(hex) > 0.36;
+}
+
+/**
+ * Returns a readable primary text color (`lightText` or `darkText`) for a given background HEX color.
+ */
+export function getContrastTextColor(
+  bgHex: string,
+  lightText = '#F9FAFB',
+  darkText = '#111827'
+): string {
+  return isLightColor(bgHex) ? darkText : lightText;
+}
+
+/**
+ * Returns a readable secondary/muted text color for a given background HEX color.
+ */
+export function getSecondaryContrastTextColor(
+  bgHex: string,
+  lightSub = '#D1D5DB',
+  darkSub = '#374151'
+): string {
+  return isLightColor(bgHex) ? darkSub : lightSub;
+}
+
+/**
+ * Shifts the lightness of a HEX color by `deltaL` (-1..1), clamping to `[0.06, 0.94]`.
+ */
+export function adjustHexLightness(hex: string, deltaL: number): string {
+  const normalized = normalizeHexColor(hex) || DEFAULT_PRIMARY_COLOR;
+  const { h, s, l } = hexToHsl(normalized);
+  const nextL = Math.max(0.06, Math.min(0.94, l + deltaL));
+  return hslToHex(h, s, nextL);
+}
+
+export interface ResolvedAppTheme {
+  isDark: boolean;
+  primaryColor: string;
+  primaryHeaderBg: string;
+  primaryNavBarBg: string;
+  primaryButtonBg: string;
+  primaryBorder: string;
+  onPrimaryText: string;
+  onPrimarySubText: string;
+  calendarBg: string;
+  dayHeaderBg: string;
+  dayHeaderBorder: string;
+  dayHeaderText: string;
+  dayDateSubText: string;
+  dayHeaderTodayBg: string;
+  dayHeaderTodayText: string;
+  timeGutterBg: string;
+  timeText: string;
+  gridLineMajor: string;
+  gridLineMinor: string;
+  surfaceBg: string;
+  cardBg: string;
+  cardAltBg: string;
+  borderColor: string;
+  inputBorderColor: string;
+  inputBg: string;
+  textPrimary: string;
+  textSecondary: string;
+  textMuted: string;
+  settingsCardBg: string;
+  settingsGroupBg: string;
+  settingsControlBg: string;
+  settingsBorder: string;
+  settingsRowBorder: string;
+}
+
+export function resolveAppTheme(
+  rawPrimaryColor: string | undefined,
+  themeMode: ThemeMode | undefined,
+  systemColorScheme: 'light' | 'dark' | null | undefined
+): ResolvedAppTheme {
+  const primaryColor =
+    (rawPrimaryColor && normalizeHexColor(rawPrimaryColor)) ||
+    DEFAULT_PRIMARY_COLOR;
+  const mode: ThemeMode = isValidThemeMode(themeMode) ? themeMode : 'system';
+  const isDark =
+    mode === 'dark' || (mode === 'system' && systemColorScheme === 'dark');
+
+  const primaryIsLight = isLightColor(primaryColor);
+  const primaryHeaderBg = primaryColor;
+  const primaryNavBarBg = adjustHexLightness(
+    primaryColor,
+    primaryIsLight ? -0.05 : 0.04
+  );
+  const primaryButtonBg = adjustHexLightness(
+    primaryColor,
+    primaryIsLight ? -0.11 : 0.1
+  );
+  const primaryBorder = adjustHexLightness(
+    primaryColor,
+    primaryIsLight ? -0.16 : 0.15
+  );
+  const onPrimaryText = getContrastTextColor(
+    primaryColor,
+    '#F9FAFB',
+    '#111827'
+  );
+  const onPrimarySubText = getSecondaryContrastTextColor(
+    primaryColor,
+    '#D1D5DB',
+    '#374151'
+  );
+
+  return {
+    isDark,
+    primaryColor,
+    primaryHeaderBg,
+    primaryNavBarBg,
+    primaryButtonBg,
+    primaryBorder,
+    onPrimaryText,
+    onPrimarySubText,
+    calendarBg: isDark ? '#12141C' : '#F9FAFB',
+    dayHeaderBg: isDark ? '#1A1D28' : '#E5E7EB',
+    dayHeaderBorder: isDark ? '#2A2F42' : '#D1D5DB',
+    dayHeaderText: isDark ? '#E5E7EB' : '#374151',
+    dayDateSubText: isDark ? '#9CA3AF' : '#6B7280',
+    dayHeaderTodayBg: isDark ? '#1E3A8A' : '#DBEAFE',
+    dayHeaderTodayText: isDark ? '#93C5FD' : '#1D4ED8',
+    timeGutterBg: isDark ? '#161923' : '#F3F4F6',
+    timeText: isDark ? '#9CA3AF' : '#6B7280',
+    gridLineMajor: isDark ? '#25293A' : '#E5E7EB',
+    gridLineMinor: isDark ? '#1B1E2B' : '#F3F4F6',
+    surfaceBg: isDark ? '#161923' : '#FFFFFF',
+    cardBg: isDark ? '#1E2230' : '#F9FAFB',
+    cardAltBg: isDark ? '#252A3A' : '#F3F4F6',
+    borderColor: isDark ? '#2E3446' : '#E5E7EB',
+    inputBorderColor: isDark ? '#374151' : '#D1D5DB',
+    inputBg: isDark ? '#1E2230' : '#FFFFFF',
+    textPrimary: isDark ? '#F9FAFB' : '#111827',
+    textSecondary: isDark ? '#D1D5DB' : '#374151',
+    textMuted: isDark ? '#9CA3AF' : '#6B7280',
+    settingsCardBg: isDark ? '#1A1E2B' : '#FFFFFF',
+    settingsGroupBg: isDark ? '#11141E' : '#F8FAFC',
+    settingsControlBg: isDark ? '#1E2434' : '#F1F5F9',
+    settingsBorder: isDark ? '#2E3548' : '#CBD5E1',
+    settingsRowBorder: isDark ? '#1F2536' : '#E2E8F0',
+  };
+}
+

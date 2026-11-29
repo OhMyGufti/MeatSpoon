@@ -52,6 +52,10 @@ export default function MoodleSync({
   onCloseSettings,
   onTasksSynced,
   onShowToast,
+  isDark = true,
+  primaryHeaderBg = '#111827',
+  onPrimaryText = '#F9FAFB',
+  onPrimarySubText = '#9CA3AF',
 }: MoodleSyncProps) {
   const [moodleCurrentUrl, setMoodleCurrentUrl] = useState(MOODLE_LOGIN_URL);
   const [moodleSyncing, setMoodleSyncing] = useState(false);
@@ -76,15 +80,19 @@ export default function MoodleSync({
   }, [modalVisible]);
 
   if (mode === 'settings') {
+    const rowBorderColor = isDark ? '#1F2536' : '#E2E8F0';
+    const textPrimary = isDark ? '#F9FAFB' : '#111827';
     return (
       <TouchableOpacity
-        style={styles.optionRow}
+        style={[styles.optionRow, { borderBottomColor: rowBorderColor }]}
         onPress={() => {
           onCloseSettings();
           onChangeModalVisible(true);
         }}
       >
-        <Text style={styles.optionText}>🎓 Sync Moodle</Text>
+        <Text style={[styles.optionText, { color: textPrimary }]}>
+          🎓 Sync Moodle
+        </Text>
         <Text style={styles.optionChevron}>›</Text>
       </TouchableOpacity>
     );
@@ -276,15 +284,28 @@ export default function MoodleSync({
       >
         <SafeAreaProvider>
           <SafeAreaView
-            style={styles.moodleModalContainer}
+            style={[
+              styles.moodleModalContainer,
+              { backgroundColor: primaryHeaderBg },
+            ]}
             edges={['top', 'left', 'right', 'bottom']}
           >
-            <View style={styles.moodleHeader}>
+            <View
+              style={[
+                styles.moodleHeader,
+                { backgroundColor: primaryHeaderBg },
+              ]}
+            >
               <View style={{ flex: 1, marginRight: 8 }}>
-                <Text style={styles.moodleHeaderTitle}>
+                <Text
+                  style={[styles.moodleHeaderTitle, { color: onPrimaryText }]}
+                >
                   🎓 Technion Moodle Task Sync
                 </Text>
-                <Text style={styles.moodleHeaderSub} numberOfLines={1}>
+                <Text
+                  style={[styles.moodleHeaderSub, { color: onPrimarySubText }]}
+                  numberOfLines={1}
+                >
                   {moodleSyncing
                     ? 'Extracting upcoming assignments from Moodle calendar...'
                     : moodleCurrentUrl}

@@ -1,4 +1,5 @@
 // src/widgets/widgetDataHelper.android.ts
+import { Appearance } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   ASYNC_STORAGE_KEY,
@@ -12,7 +13,17 @@ import {
   mergeIdenticalCourseGroups,
 } from '../services/cheesefork';
 import { isTaskDismissed } from '../services/moodleSync';
-import { DEFAULT_COLOR_PALETTE } from '../utils/colorPalette';
+import {
+  DEFAULT_COLOR_PALETTE,
+  DEFAULT_PRIMARY_COLOR,
+  ThemeMode,
+  adjustHexLightness,
+  getContrastTextColor,
+  getSecondaryContrastTextColor,
+  isLightColor,
+  isValidThemeMode,
+  normalizeHexColor,
+} from '../utils/colorPalette';
 
 export interface WidgetPinnedTaskItem {
   id: string;
@@ -59,6 +70,14 @@ export interface AndroidWidgetSnapshot {
   hasFreeTimeInWindow: boolean;
   widgetShowTimeAxis: boolean;
   widgetFitToLength: boolean;
+  primaryColor: `#${string}`;
+  headerBgColor: `#${string}`;
+  headerTextColor: `#${string}`;
+  headerSubTextColor: `#${string}`;
+  widgetSurfaceBg: `#${string}`;
+  widgetEmptyCardBg: `#${string}`;
+  widgetBodyTextColor: `#${string}`;
+  widgetMutedTextColor: `#${string}`;
 }
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -398,6 +417,42 @@ export async function loadAndroidWidgetSnapshot(
   const widgetShowTimeAxis = Boolean(parsed.widgetShowTimeAxis);
   const widgetFitToLength = Boolean(parsed.widgetFitToLength);
 
+  const primaryColor = normalizeHexForWidget(
+    (typeof parsed.primaryColor === 'string' &&
+      normalizeHexColor(parsed.primaryColor)) ||
+      DEFAULT_PRIMARY_COLOR,
+    '#1E2436'
+  );
+  const savedThemeMode: ThemeMode = isValidThemeMode(parsed.themeMode)
+    ? parsed.themeMode
+    : 'system';
+  const systemScheme = Appearance.getColorScheme();
+  const isDarkWidget =
+    savedThemeMode === 'dark' ||
+    (savedThemeMode === 'system' && systemScheme !== 'light');
+
+  const primaryIsLight = isLightColor(primaryColor);
+  const headerBgColor = normalizeHexForWidget(
+    adjustHexLightness(primaryColor, primaryIsLight ? -0.06 : -0.04),
+    '#111827'
+  );
+  const headerTextColor = normalizeHexForWidget(
+    getContrastTextColor(headerBgColor, '#F9FAFB', '#111827'),
+    '#F9FAFB'
+  );
+  const headerSubTextColor = normalizeHexForWidget(
+    getSecondaryContrastTextColor(headerBgColor, '#93C5FD', '#1D4ED8'),
+    '#93C5FD'
+  );
+  const widgetSurfaceBg: `#${string}` = isDarkWidget ? '#161923' : '#F3F4F6';
+  const widgetEmptyCardBg: `#${string}` = isDarkWidget ? '#1E2230' : '#E5E7EB';
+  const widgetBodyTextColor: `#${string}` = isDarkWidget
+    ? '#E5E7EB'
+    : '#1F2937';
+  const widgetMutedTextColor: `#${string}` = isDarkWidget
+    ? '#9CA3AF'
+    : '#4B5563';
+
   const palette =
     parsed.customPaletteEnabled &&
     Array.isArray(parsed.customPalette) &&
@@ -561,5 +616,13 @@ export async function loadAndroidWidgetSnapshot(
     hasFreeTimeInWindow,
     widgetShowTimeAxis,
     widgetFitToLength,
+    primaryColor,
+    headerBgColor,
+    headerTextColor,
+    headerSubTextColor,
+    widgetSurfaceBg,
+    widgetEmptyCardBg,
+    widgetBodyTextColor,
+    widgetMutedTextColor,
   };
 }

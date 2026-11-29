@@ -11,6 +11,7 @@ import {
   ActivityIndicator,
   Alert,
   useWindowDimensions,
+  useColorScheme,
   PanResponder,
   GestureResponderEvent,
   Animated,
@@ -62,13 +63,20 @@ import { useMenuBackHandler } from './src/hooks/useMenuBackHandler';
 import { useCalendarWebPinchGuard } from './src/hooks/useCalendarWebPinchGuard';
 import {
   DEFAULT_COLOR_PALETTE,
+  DEFAULT_PRIMARY_COLOR,
   PALETTE_MODE_OPTIONS,
   PaletteMode,
+  ResolvedAppTheme,
+  THEME_MODE_OPTIONS,
+  ThemeMode,
   generateCustomPaletteFromHex,
   getBaseColorSwatchIndex,
   getPaletteStepLabels,
+  isLightColor,
   isValidPaletteMode,
+  isValidThemeMode,
   normalizeHexColor,
+  resolveAppTheme,
 } from './src/utils/colorPalette';
 import { getBuildingMapsUrl } from './src/utils/technionBuildings';
 import {
@@ -354,6 +362,7 @@ function formatTaskCountdown(deadlineISO: string, nowMs: number): {
 export default function App() {
   const { width, height } = useWindowDimensions();
   const isLandscape = width > height;
+  const systemColorScheme = useColorScheme();
 
   const [catalog, setCatalog] = useState<CourseCatalogItem[]>([]);
   const [loadingLiveCatalog, setLoadingLiveCatalog] = useState(false);
@@ -532,6 +541,19 @@ export default function App() {
   const [customPaletteBaseHex, setCustomPaletteBaseHex] = useState<string>('');
   const [customPaletteInput, setCustomPaletteInput] = useState<string>('#3B82F6');
   const [customPalette, setCustomPalette] = useState<string[] | null>(null);
+  const [primaryColor, setPrimaryColor] = useState<string>(
+    DEFAULT_PRIMARY_COLOR
+  );
+  const [primaryColorInput, setPrimaryColorInput] = useState<string>(
+    DEFAULT_PRIMARY_COLOR
+  );
+  const [themeMode, setThemeMode] = useState<ThemeMode>('system');
+
+  const appTheme = useMemo(
+    () => resolveAppTheme(primaryColor, themeMode, systemColorScheme),
+    [primaryColor, themeMode, systemColorScheme]
+  );
+  const styles = useMemo(() => createAppStyles(appTheme), [appTheme]);
 
   // Firebase Auth & Cloud Sync State
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -1209,6 +1231,17 @@ export default function App() {
                 loadedPaletteArr[0]
             );
           }
+
+          if (typeof parsed.primaryColor === 'string') {
+            const normPrimary = normalizeHexColor(parsed.primaryColor);
+            if (normPrimary) {
+              setPrimaryColor(normPrimary);
+              setPrimaryColorInput(normPrimary);
+            }
+          }
+          if (isValidThemeMode(parsed.themeMode)) {
+            setThemeMode(parsed.themeMode);
+          }
         }
       } catch (err) {
         console.warn('Failed to load schedule state from AsyncStorage:', err);
@@ -1249,6 +1282,8 @@ export default function App() {
     customPaletteBaseHex,
     customPaletteMode,
     customPalette: customPalette || undefined,
+    primaryColor,
+    themeMode,
     ...overrides,
   });
 
@@ -1290,6 +1325,8 @@ export default function App() {
     customPaletteBaseHex,
     customPaletteMode,
     customPalette,
+    primaryColor,
+    themeMode,
   ]);
 
   // Refresh Android Home Screen Widgets on app launch/resume
@@ -2026,6 +2063,10 @@ export default function App() {
     onCloseSettings: () => setSettingsModalVisible(false),
     onTasksSynced: handleMoodleTasksSynced,
     onShowToast: showToastNotification,
+    isDark: appTheme.isDark,
+    primaryHeaderBg: appTheme.primaryHeaderBg,
+    onPrimaryText: appTheme.onPrimaryText,
+    onPrimarySubText: appTheme.onPrimarySubText,
   };
 
   // WebView Webwork Task Sync Handlers (Moodle SSO -> Course -> Webwork Domain)
@@ -2220,6 +2261,14 @@ export default function App() {
       : dismissedTaskIds;
     const filteredIncomingTasks = incomingTasks;
 
+    const nextPrimaryColor =
+      typeof parsed.primaryColor === 'string'
+        ? normalizeHexColor(parsed.primaryColor) || primaryColor
+        : primaryColor;
+    const nextThemeMode: ThemeMode = isValidThemeMode(parsed.themeMode)
+      ? parsed.themeMode
+      : themeMode;
+
     // Backwards-compatible restoration of Color/Palette settings
     const hasPaletteFields =
       typeof parsed.customPaletteEnabled === 'boolean' ||
@@ -2320,6 +2369,9 @@ export default function App() {
     setCustomPaletteBaseHex(nextCustomPaletteBaseHex);
     setCustomPaletteInput(nextCustomPaletteBaseHex || '#3B82F6');
     setCustomPalette(nextCustomPalette);
+    setPrimaryColor(nextPrimaryColor);
+    setPrimaryColorInput(nextPrimaryColor);
+    setThemeMode(nextThemeMode);
 
     if (nextCustomPaletteEnabled && nextCustomPalette) {
       setCustomColor(
@@ -2350,6 +2402,8 @@ export default function App() {
       customPaletteBaseHex: nextCustomPaletteBaseHex,
       customPaletteMode: nextCustomPaletteMode,
       customPalette: nextCustomPalette || undefined,
+      primaryColor: nextPrimaryColor,
+      themeMode: nextThemeMode,
     });
     await AsyncStorage.setItem(
       ASYNC_STORAGE_KEY,
@@ -2480,6 +2534,8 @@ export default function App() {
     customPaletteBaseHex,
     customPaletteMode,
     customPalette,
+    primaryColor,
+    themeMode,
   ]);
 
   const handleGoogleSignIn = async () => {
@@ -2986,6 +3042,44 @@ export default function App() {
     showToastNotification('Reset to default 8-color palette', 'success');
   };
 
+  // Feature: Primary App Color & Theme Mode handlers
+  const handleApplyPrimaryColor = (rawHex: string, showFeedback = true) => {
+    setPrimaryColorInput(rawHex);
+    const normalized = normalizeHexColor(rawHex);
+    if (!normalized) {
+      if (showFeedback) {
+        showToastNotification(
+          'Please enter a valid HEX color (e.g. #1E2436).',
+          'warning'
+        );
+      }
+      return;
+    }
+    setPrimaryColor(normalized);
+    setPrimaryColorInput(normalized);
+    if (showFeedback) {
+      showToastNotification(`Primary color updated to ${normalized}`, 'success');
+    }
+  };
+
+  const handlePrimaryColorTextChange = (text: string) => {
+    setPrimaryColorInput(text);
+    const cleaned = text.trim().replace(/^#/, '');
+    if (/^[0-9A-Fa-f]{6}$/.test(cleaned)) {
+      const normalized = `#${cleaned.toUpperCase()}`;
+      setPrimaryColor(normalized);
+    }
+  };
+
+  const handleResetPrimaryColor = () => {
+    setPrimaryColor(DEFAULT_PRIMARY_COLOR);
+    setPrimaryColorInput(DEFAULT_PRIMARY_COLOR);
+    showToastNotification(
+      `Reset primary color to default (${DEFAULT_PRIMARY_COLOR})`,
+      'success'
+    );
+  };
+
   const toggleExpandCourse = (courseId: string) => {
     setExpandedCourseId((prev) => (prev === courseId ? null : courseId));
   };
@@ -3301,9 +3395,9 @@ export default function App() {
           ]}
           edges={['top', 'left', 'right', 'bottom']}
         >
-          <StatusBar style="light" />
+          <StatusBar style={isLightColor(appTheme.primaryColor) ? 'dark' : 'light'} />
           <ActivityIndicator size="large" color="#3B82F6" />
-          <Text style={{ color: '#E5E7EB', marginTop: 12, fontSize: 13 }}>
+          <Text style={{ color: appTheme.onPrimaryText, marginTop: 12, fontSize: 13 }}>
             Loading saved schedule...
           </Text>
         </SafeAreaView>
@@ -3314,7 +3408,7 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <SafeAreaView style={styles.container} edges={['top', 'left', 'right', 'bottom']}>
-        <StatusBar style="light" />
+        <StatusBar style={isLightColor(appTheme.primaryColor) ? 'dark' : 'light'} />
         {/* TOP ACTION BAR: SINGLE SPOON ("🥄") MENU BUTTON */}
         <View style={styles.header}>
           {pixelsPerHour !== DEFAULT_PIXELS_PER_HOUR && (
@@ -3627,6 +3721,113 @@ export default function App() {
                   INTERFACE & APPEARANCE
                 </Text>
                 <View style={styles.settingsGroupBox}>
+                  {/* Feature: App Theme Mode (Light | Dark | System) */}
+                  <View style={styles.settingsDurationContainer}>
+                    <View style={styles.settingsPaletteHeaderRow}>
+                      <View style={{ flex: 1, marginRight: 8 }}>
+                        <Text style={styles.settingsOptionText}>
+                          🌓 App Theme Mode
+                        </Text>
+                        <Text style={styles.settingsPaletteSubText}>
+                          {themeMode === 'system'
+                            ? `System default (currently ${
+                                appTheme.isDark ? 'Dark' : 'Light'
+                              })`
+                            : themeMode === 'dark'
+                            ? 'Dark calendar grid & surfaces'
+                            : 'Light calendar grid & surfaces'}
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={styles.settingsThemeModeRow}>
+                      {THEME_MODE_OPTIONS.map((opt) => {
+                        const isSelected = themeMode === opt.id;
+                        return (
+                          <TouchableOpacity
+                            key={`theme-mode-${opt.id}`}
+                            activeOpacity={0.8}
+                            style={[
+                              styles.settingsThemeModeBtn,
+                              isSelected && styles.settingsThemeModeBtnActive,
+                            ]}
+                            onPress={() => setThemeMode(opt.id)}
+                          >
+                            <Text
+                              style={[
+                                styles.settingsThemeModeBtnText,
+                                isSelected &&
+                                  styles.settingsThemeModeBtnTextActive,
+                              ]}
+                            >
+                              {opt.icon} {opt.label}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
+
+                  {/* Feature: Primary App Color (Uses the exact same BaseColorPicker component) */}
+                  <View style={styles.settingsDurationContainer}>
+                    <View style={styles.settingsPaletteHeaderRow}>
+                      <View style={{ flex: 1, marginRight: 8 }}>
+                        <Text style={styles.settingsOptionText}>
+                          🎨 Primary Color
+                        </Text>
+                        <Text style={styles.settingsPaletteSubText}>
+                          Header bar, floating buttons & Android widgets (
+                          {appTheme.primaryColor})
+                        </Text>
+                      </View>
+                      {appTheme.primaryColor !== DEFAULT_PRIMARY_COLOR && (
+                        <TouchableOpacity
+                          style={styles.settingsPaletteResetBtn}
+                          onPress={handleResetPrimaryColor}
+                        >
+                          <Text style={styles.settingsPaletteResetText}>
+                            Reset to Default
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+
+                    <View style={styles.settingsPaletteInputRow}>
+                      <BaseColorPicker
+                        color={
+                          normalizeHexColor(primaryColorInput) ||
+                          appTheme.primaryColor ||
+                          DEFAULT_PRIMARY_COLOR
+                        }
+                        onSelectColor={(pickedHex) =>
+                          handleApplyPrimaryColor(pickedHex, false)
+                        }
+                      />
+                      <TextInput
+                        style={styles.settingsPaletteHexInput}
+                        value={primaryColorInput}
+                        onChangeText={handlePrimaryColorTextChange}
+                        placeholder={DEFAULT_PRIMARY_COLOR}
+                        placeholderTextColor={appTheme.textMuted}
+                        autoCapitalize="characters"
+                        autoCorrect={false}
+                        maxLength={7}
+                      />
+                      <TouchableOpacity
+                        style={styles.settingsPaletteApplyBtn}
+                        onPress={() =>
+                          handleApplyPrimaryColor(primaryColorInput, true)
+                        }
+                      >
+                        <Text style={styles.settingsPaletteApplyBtnText}>
+                          Apply
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                    <Text style={styles.settingsPaletteTapHint}>
+                      Tap the color circle to open the color picker or enter a HEX code
+                    </Text>
+                  </View>
+
                   {/* Feature 3: "Floating free time" Toggle */}
                   <View style={styles.settingsOptionRow}>
                     <Text
@@ -4679,6 +4880,7 @@ export default function App() {
               <TextInput
                 style={styles.searchInput}
                 placeholder="Search course number or name (e.g. 02340124)..."
+                placeholderTextColor={appTheme.textMuted}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
               />
@@ -4790,7 +4992,9 @@ export default function App() {
                                     styles.groupCategoryContainer,
                                     {
                                       borderLeftColor: section.accentColor,
-                                      backgroundColor: section.bgColor,
+                                      backgroundColor: appTheme.isDark
+                                        ? 'rgba(255,255,255,0.03)'
+                                        : section.bgColor,
                                     },
                                   ]}
                                 >
@@ -5043,6 +5247,7 @@ export default function App() {
               <TextInput
                 style={styles.searchInput}
                 placeholder="Title (e.g., Office Hours, Self Study, Work)"
+                placeholderTextColor={appTheme.textMuted}
                 value={customTitle}
                 onChangeText={setCustomTitle}
               />
@@ -5134,7 +5339,8 @@ export default function App() {
                   >
                     <Text
                       style={{
-                        color: customDay === idx ? '#fff' : '#1F2937',
+                        color:
+                          customDay === idx ? '#fff' : appTheme.textPrimary,
                         fontWeight: '600',
                       }}
                     >
@@ -5175,6 +5381,7 @@ export default function App() {
 
               <ClockTimePickerModal
                 visible={clockPickerTarget !== null}
+                isDark={appTheme.isDark}
                 label={
                   clockPickerTarget === 'end'
                     ? 'Select End Time (24h)'
@@ -5291,6 +5498,7 @@ export default function App() {
                   <TextInput
                     style={styles.searchInput}
                     placeholder="Search catalog to add desired courses..."
+                    placeholderTextColor={appTheme.textMuted}
                     value={autoSearchQuery}
                     onChangeText={setAutoSearchQuery}
                   />
@@ -5375,12 +5583,14 @@ export default function App() {
                     <TextInput
                       style={[styles.searchInput, { flex: 1.5, marginBottom: 0 }]}
                       placeholder="Locked event (e.g. Work)"
+                      placeholderTextColor={appTheme.textMuted}
                       value={lockTitle}
                       onChangeText={setLockTitle}
                     />
                     <TextInput
                       style={[styles.searchInput, { flex: 0.7, marginBottom: 0 }]}
                       placeholder="Start"
+                      placeholderTextColor={appTheme.textMuted}
                       keyboardType="numeric"
                       value={lockStart}
                       onChangeText={setLockStart}
@@ -5388,6 +5598,7 @@ export default function App() {
                     <TextInput
                       style={[styles.searchInput, { flex: 0.7, marginBottom: 0 }]}
                       placeholder="End"
+                      placeholderTextColor={appTheme.textMuted}
                       keyboardType="numeric"
                       value={lockEnd}
                       onChangeText={setLockEnd}
@@ -5414,7 +5625,8 @@ export default function App() {
                         >
                           <Text
                             style={{
-                              color: lockDay === idx ? '#fff' : '#1F2937',
+                              color:
+                                lockDay === idx ? '#fff' : appTheme.textPrimary,
                               fontSize: 11,
                               fontWeight: '600',
                             }}
@@ -5656,6 +5868,7 @@ export default function App() {
               <TextInput
                 style={styles.searchInput}
                 placeholder="Task title (e.g., HW 3, Wet Lab Report, Project Milestone)"
+                placeholderTextColor={appTheme.textMuted}
                 value={taskTitle}
                 onChangeText={setTaskTitle}
               />
@@ -5754,6 +5967,7 @@ export default function App() {
                   <TextInput
                     style={styles.searchInput}
                     placeholder="25/12/2026"
+                    placeholderTextColor={appTheme.textMuted}
                     value={taskDateStr}
                     onChangeText={setTaskDateStr}
                   />
@@ -5763,6 +5977,7 @@ export default function App() {
                   <TextInput
                     style={styles.searchInput}
                     placeholder="23:59"
+                    placeholderTextColor={appTheme.textMuted}
                     value={taskTimeStr}
                     onChangeText={setTaskTimeStr}
                   />
@@ -5772,6 +5987,7 @@ export default function App() {
               <TextInput
                 style={styles.searchInput}
                 placeholder="Description / notes (optional)"
+                placeholderTextColor={appTheme.textMuted}
                 value={taskDescription}
                 onChangeText={setTaskDescription}
               />
@@ -5779,6 +5995,7 @@ export default function App() {
               <TextInput
                 style={styles.searchInput}
                 placeholder="Assignment URL / link (optional)"
+                placeholderTextColor={appTheme.textMuted}
                 value={taskUrl}
                 onChangeText={setTaskUrl}
                 autoCapitalize="none"
@@ -6284,6 +6501,7 @@ export default function App() {
                 ]}
                 multiline
                 placeholder='Paste backup JSON here (e.g. {"version": 1, "events": [...], "tasks": [...]})...'
+                placeholderTextColor={appTheme.textMuted}
                 value={importJsonText}
                 onChangeText={setImportJsonText}
                 autoCapitalize="none"
@@ -6459,1891 +6677,1993 @@ function formatHour(dec: number): string {
   return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}`;
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#111827' },
-  contentContainer: {
-    flex: 1,
-    flexDirection: 'column',
-    backgroundColor: '#F9FAFB',
-  },
-  contentContainerLandscape: {
-    flexDirection: 'row',
-  },
-  calendarViewportWrapper: {
-    flex: 1,
-    position: 'relative',
-    overflow: 'hidden',
-  },
-  calendarMainArea: {
-    flex: 1,
-    position: 'relative',
-  },
-  floatingFreeTimeBtn: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    width: FLOATING_BTN_SIZE,
-    height: FLOATING_BTN_SIZE,
-    borderRadius: FLOATING_BTN_SIZE / 2,
-    backgroundColor: '#1F2937',
-    borderWidth: 2,
-    borderColor: '#3B82F6',
-    alignItems: 'center',
-    justifyContent: 'center',
-    elevation: 10,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 6,
-    zIndex: 50,
-  },
-  floatingFreeTimeEmoji: {
-    fontSize: 24,
-  },
-  floatingMyTasksBtn: {
-    borderColor: '#10B981',
-  },
-  floatingTasksCountBadge: {
-    position: 'absolute',
-    top: -4,
-    right: -4,
-    minWidth: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: '#EF4444',
-    borderWidth: 1.5,
-    borderColor: '#111827',
-    paddingHorizontal: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  floatingTasksCountBadgeText: {
-    color: '#FFFFFF',
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  timePickerTriggerBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: '#F3F4F6',
-    borderWidth: 1.5,
-    borderColor: '#D1D5DB',
-    borderRadius: 10,
-    paddingVertical: 11,
-    paddingHorizontal: 12,
-    marginBottom: 10,
-  },
-  timePickerTriggerIcon: {
-    fontSize: 16,
-  },
-  timePickerTriggerText: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#111827',
-    fontVariant: ['tabular-nums'],
-  },
-  myTasksShowDoneBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#F3F4F6',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    marginBottom: 10,
-  },
-  myTasksShowDoneLabel: {
-    color: '#374151',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  myTasksItemCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#F9FAFB',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-    borderLeftWidth: 5,
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 10,
-  },
-  myTasksItemCardOverdue: {
-    backgroundColor: '#FEF2F2',
-    borderColor: '#FCA5A5',
-  },
-  myTasksItemCardDone: {
-    opacity: 0.55,
-    backgroundColor: '#F3F4F6',
-  },
-  myTasksItemHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginBottom: 5,
-  },
-  myTasksCourseBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2.5,
-    borderRadius: 6,
-    maxWidth: '72%',
-  },
-  myTasksCourseBadgeText: {
-    color: '#FFFFFF',
-    fontSize: 10.5,
-    fontWeight: '700',
-  },
-  myTasksOverdueBadge: {
-    backgroundColor: '#DC2626',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 5,
-  },
-  myTasksOverdueBadgeText: {
-    color: '#FFFFFF',
-    fontSize: 9.5,
-    fontWeight: '800',
-  },
-  myTasksCompletedBadge: {
-    backgroundColor: '#E5E7EB',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 5,
-  },
-  myTasksCompletedBadgeText: {
-    color: '#4B5563',
-    fontSize: 9.5,
-    fontWeight: '800',
-  },
-  myTasksSourceLabel: {
-    color: '#6B7280',
-    fontSize: 10.5,
-    fontWeight: '700',
-  },
-  myTasksItemTitle: {
-    color: '#111827',
-    fontSize: 14.5,
-    fontWeight: '800',
-    marginBottom: 3,
-  },
-  myTasksItemTitleDone: {
-    textDecorationLine: 'line-through',
-    color: '#4B5563',
-  },
-  myTasksItemDueText: {
-    color: '#4B5563',
-    fontSize: 12,
-    fontWeight: '600',
-    marginBottom: 2,
-  },
-  myTasksItemCountdown: {
-    color: '#2563EB',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  myTasksItemCountdownUrgent: {
-    color: '#DC2626',
-    fontWeight: '800',
-  },
-  myTasksDoneBtn: {
-    backgroundColor: '#10B981',
-    borderRadius: 10,
-    paddingVertical: 10,
-    paddingHorizontal: 13,
-    alignItems: 'center',
-    justifyContent: 'center',
-    elevation: 2,
-  },
-  myTasksDoneBtnText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  myTasksUndoneBtn: {
-    backgroundColor: '#6B7280',
-    borderRadius: 10,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    elevation: 1,
-  },
-  myTasksUndoneBtnText: {
-    color: '#FFFFFF',
-    fontSize: 11.5,
-    fontWeight: '800',
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    backgroundColor: '#111827',
-    gap: 8,
-  },
-  zoomResetBadge: {
-    backgroundColor: '#374151',
-    paddingHorizontal: 7,
-    paddingVertical: 5,
-    borderRadius: 6,
-  },
-  zoomResetText: {
-    color: '#E5E7EB',
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  spoonMenuBtn: {
-    backgroundColor: '#1F2937',
-    borderWidth: 1,
-    borderColor: '#374151',
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  spoonMenuEmoji: {
-    fontSize: 20,
-  },
-  spoonMenuBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.25)',
-    alignItems: 'flex-end',
-    paddingTop: 52,
-    paddingRight: 12,
-  },
-  spoonDropdownMenu: {
-    backgroundColor: '#1F2937',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#374151',
-    minWidth: 210,
-    paddingVertical: 4,
-    elevation: 10,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 6,
-  },
-  spoonMenuItem: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#374151',
-  },
-  spoonMenuItemText: {
-    color: '#F9FAFB',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  settingsModalCard: {
-    backgroundColor: '#1F2937',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#374151',
-    padding: 18,
-    elevation: 12,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
-  },
-  settingsHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    borderBottomWidth: 1,
-    borderBottomColor: '#374151',
-    paddingBottom: 12,
-    marginBottom: 8,
-  },
-  settingsHeaderTitle: {
-    color: '#F9FAFB',
-    fontSize: 20,
-    fontWeight: '800',
-  },
-  settingsHeaderSubtitle: {
-    color: '#9CA3AF',
-    fontSize: 12,
-    marginTop: 2,
-  },
-  settingsHeaderCloseIcon: {
-    color: '#9CA3AF',
-    fontSize: 18,
-    fontWeight: '700',
-    paddingHorizontal: 4,
-  },
-  settingsSectionLabel: {
-    color: '#9CA3AF',
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.6,
-    marginTop: 10,
-    marginBottom: 6,
-  },
-  settingsGroupBox: {
-    backgroundColor: '#111827',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#374151',
-    overflow: 'hidden',
-  },
-  settingsOptionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 13,
-    borderBottomWidth: 1,
-    borderBottomColor: '#1F2937',
-  },
-  settingsOptionRowLast: {
-    borderBottomWidth: 0,
-  },
-  settingsOptionText: {
-    color: '#F9FAFB',
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  settingsDisabledOptionText: {
-    color: '#9CA3AF',
-  },
-  settingsToggleLabelText: {
-    flex: 1,
-    fontSize: 13.5,
-    lineHeight: 18,
-    marginRight: 10,
-  },
-  settingsOptionChevron: {
-    color: '#6B7280',
-    fontSize: 18,
-    fontWeight: '700',
-  },
-  cloudAccountCard: {
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    gap: 10,
-  },
-  cloudAccountHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  cloudAccountIdentity: {
-    flex: 1,
-  },
-  cloudAccountNameText: {
-    color: '#F9FAFB',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  cloudAccountEmailText: {
-    color: '#9CA3AF',
-    fontSize: 12,
-    marginTop: 1,
-  },
-  cloudStatusBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: '#374151',
-    backgroundColor: '#1F2937',
-    gap: 5,
-  },
-  cloudStatusBadgeSynced: {
-    backgroundColor: 'rgba(16, 185, 129, 0.14)',
-    borderColor: 'rgba(16, 185, 129, 0.45)',
-  },
-  cloudStatusBadgeSyncing: {
-    backgroundColor: 'rgba(59, 130, 246, 0.14)',
-    borderColor: 'rgba(59, 130, 246, 0.45)',
-  },
-  cloudStatusBadgeOffline: {
-    backgroundColor: 'rgba(245, 158, 11, 0.14)',
-    borderColor: 'rgba(245, 158, 11, 0.45)',
-  },
-  cloudStatusDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: '#9CA3AF',
-  },
-  cloudStatusDotSynced: {
-    backgroundColor: '#10B981',
-  },
-  cloudStatusDotSyncing: {
-    backgroundColor: '#3B82F6',
-  },
-  cloudStatusDotOffline: {
-    backgroundColor: '#F59E0B',
-  },
-  cloudStatusBadgeText: {
-    color: '#E5E7EB',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  cloudAccountActionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  cloudActionBtn: {
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cloudActionBtnDisabled: {
-    opacity: 0.6,
-  },
-  cloudSyncNowBtn: {
-    flex: 1,
-    backgroundColor: '#1D4ED8',
-    borderColor: '#3B82F6',
-  },
-  cloudSyncNowBtnText: {
-    color: '#FFFFFF',
-    fontSize: 12.5,
-    fontWeight: '700',
-  },
-  cloudSignOutBtn: {
-    backgroundColor: '#1F2937',
-    borderColor: '#374151',
-  },
-  cloudSignOutBtnText: {
-    color: '#D1D5DB',
-    fontSize: 12.5,
-    fontWeight: '700',
-  },
-  cloudSignInContainer: {
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    gap: 6,
-  },
-  cloudGoogleSignInBtn: {
-    backgroundColor: '#2563EB',
-    borderColor: '#3B82F6',
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cloudGoogleSignInBtnText: {
-    color: '#FFFFFF',
-    fontSize: 13.5,
-    fontWeight: '800',
-  },
-  cloudSignInSubText: {
-    color: '#9CA3AF',
-    fontSize: 11,
-    lineHeight: 15,
-    textAlign: 'center',
-  },
-  cloudGoogleSignInBtnNativeDisabled: {
-    backgroundColor: '#1F2937',
-    borderColor: '#374151',
-    opacity: 0.65,
-  },
-  cloudNativeComingSoonTitle: {
-    color: '#9CA3AF',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  cloudNativeComingSoonNote: {
-    color: '#9CA3AF',
-    fontSize: 11,
-    fontStyle: 'italic',
-    textAlign: 'center',
-  },
-  settingsPaletteContainer: {
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
-  settingsDurationContainer: {
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderBottomWidth: 1,
-    borderBottomColor: '#1F2937',
-  },
-  settingsDurationHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  settingsDurationDropdownBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#1F2937',
-    borderWidth: 1,
-    borderColor: '#3B82F6',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-  settingsDurationDropdownBtnText: {
-    color: '#F9FAFB',
-    fontSize: 13.5,
-    fontWeight: '800',
-  },
-  settingsDurationDropdownArrow: {
-    color: '#93C5FD',
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  settingsDurationChipsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginTop: 10,
-  },
-  settingsDurationOptionChip: {
-    flex: 1,
-    minWidth: 52,
-    backgroundColor: '#1F2937',
-    borderWidth: 1,
-    borderColor: '#374151',
-    borderRadius: 8,
-    paddingVertical: 7,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  settingsDurationOptionChipActive: {
-    backgroundColor: '#2563EB',
-    borderColor: '#60A5FA',
-  },
-  settingsDurationOptionChipText: {
-    color: '#D1D5DB',
-    fontSize: 12.5,
-    fontWeight: '700',
-  },
-  settingsDurationOptionChipTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '800',
-  },
-  settingsPaletteHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  settingsPaletteHeaderRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  settingsPaletteSubText: {
-    color: '#9CA3AF',
-    fontSize: 11,
-    marginTop: 2,
-  },
-  settingsPaletteModeRow: {
-    flexDirection: 'row',
-    gap: 6,
-    marginBottom: 10,
-  },
-  settingsPaletteModeBtn: {
-    flex: 1,
-    backgroundColor: '#1F2937',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#374151',
-    paddingHorizontal: 6,
-    paddingVertical: 7,
-    alignItems: 'center',
-  },
-  settingsPaletteModeBtnActive: {
-    backgroundColor: '#1D4ED8',
-    borderColor: '#60A5FA',
-  },
-  settingsPaletteModeTitle: {
-    color: '#E5E7EB',
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  settingsPaletteModeDesc: {
-    color: '#9CA3AF',
-    fontSize: 9.5,
-    fontWeight: '600',
-    marginTop: 1,
-  },
-  settingsPaletteResetBtn: {
-    backgroundColor: '#374151',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 6,
-  },
-  settingsPaletteResetText: {
-    color: '#E5E7EB',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  settingsPaletteInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 6,
-  },
-  settingsPaletteTapHint: {
-    color: '#6B7280',
-    fontSize: 10,
-    marginBottom: 8,
-  },
-  settingsPaletteHexInput: {
-    flex: 1,
-    backgroundColor: '#1F2937',
-    color: '#F9FAFB',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#374151',
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  settingsPaletteApplyBtn: {
-    backgroundColor: '#2563EB',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  settingsPaletteApplyBtnText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  settingsPaletteQuickRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 10,
-    flexWrap: 'wrap',
-  },
-  settingsPaletteQuickDot: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    borderWidth: 1.5,
-    borderColor: 'rgba(255,255,255,0.35)',
-  },
-  settingsPaletteQuickDotSelected: {
-    borderWidth: 2.5,
-    borderColor: '#FFFFFF',
-  },
-  settingsPalettePreviewTitle: {
-    color: '#9CA3AF',
-    fontSize: 11,
-    fontWeight: '700',
-    marginBottom: 6,
-  },
-  settingsPalettePreviewRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 4,
-  },
-  settingsPalettePreviewItem: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  settingsPalettePreviewSwatch: {
-    width: '100%',
-    height: 26,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.25)',
-  },
-  settingsPalettePreviewSwatchBase: {
-    borderWidth: 2,
-    borderColor: '#FFFFFF',
-  },
-  settingsPalettePreviewDeg: {
-    color: '#9CA3AF',
-    fontSize: 9,
-    fontWeight: '700',
-    marginTop: 3,
-  },
-  settingsPalettePreviewHex: {
-    color: '#D1D5DB',
-    fontSize: 7.5,
-    fontWeight: '600',
-    marginTop: 1,
-  },
-  settingsQuickToolsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  settingsQuickToolBtn: {
-    backgroundColor: '#111827',
-    borderWidth: 1,
-    borderColor: '#374151',
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-  },
-  settingsQuickToolText: {
-    color: '#E5E7EB',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  settingsCloseBtn: {
-    backgroundColor: '#2563EB',
-    borderRadius: 10,
-    paddingVertical: 12,
-    alignItems: 'center',
-    marginTop: 16,
-  },
-  settingsCloseBtnText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  floatingToastBanner: {
-    position: 'absolute',
-    bottom: 24,
-    left: 16,
-    right: 16,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    elevation: 10,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 6,
-    zIndex: 999,
-  },
-  floatingToastSuccess: {
-    backgroundColor: '#065F46',
-    borderWidth: 1,
-    borderColor: '#10B981',
-  },
-  floatingToastWarning: {
-    backgroundColor: '#7F1D1D',
-    borderWidth: 1,
-    borderColor: '#EF4444',
-  },
-  floatingToastText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '700',
-    flex: 1,
-    textAlign: 'right',
-  },
-  floatingToastActionBtn: {
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-    marginLeft: 10,
-  },
-  floatingToastActionText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  btn: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: 6 },
-  btnText: { color: '#fff', fontWeight: '700', fontSize: 11 },
-  dateNavigationBar: {
-    backgroundColor: '#1F2937',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderColor: '#374151',
-  },
-  dateNavRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  weekNavBtn: {
-    backgroundColor: '#374151',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 6,
-  },
-  weekNavBtnText: {
-    color: '#F9FAFB',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  weekRangeCenter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  weekRangeTitle: {
-    color: '#F9FAFB',
-    fontSize: 12.5,
-    fontWeight: '700',
-  },
-  todayChip: {
-    backgroundColor: '#2563EB',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 10,
-  },
-  todayChipText: {
-    color: '#fff',
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  examChipsRow: {
-    flexDirection: 'row',
-    gap: 8,
-    paddingTop: 6,
-    paddingBottom: 2,
-  },
-  examJumpChip: {
-    backgroundColor: '#FEF2F2',
-    borderWidth: 1,
-    borderColor: '#EF4444',
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 12,
-  },
-  examJumpChipActive: {
-    backgroundColor: '#DC2626',
-    borderColor: '#991B1B',
-  },
-  examJumpChipText: {
-    color: '#991B1B',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  dayHeaderRow: {
-    flexDirection: 'row',
-    backgroundColor: '#E5E7EB',
-    borderBottomWidth: 1,
-    borderColor: '#D1D5DB',
-  },
-  timeGutterHeader: { width: 46 },
-  dayHeaderCell: {
-    flex: 1,
-    paddingVertical: 5,
-    alignItems: 'center',
-  },
-  dayHeaderCellToday: {
-    backgroundColor: '#DBEAFE',
-  },
-  dayHeaderText: { fontWeight: '700', fontSize: 12, color: '#374151' },
-  dayDateSubText: { fontSize: 10, color: '#6B7280', marginTop: 1 },
-  dayHeaderTextToday: { color: '#1D4ED8', fontWeight: '800' },
-  pinnedDayTasksContainer: {
-    width: '94%',
-    marginTop: 3,
-    gap: 2,
-  },
-  pinnedDayTaskChip: {
-    borderRadius: 4,
-    paddingHorizontal: 4,
-    paddingVertical: 2,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.45)',
-  },
-  pinnedDayTaskChipText: {
-    color: '#FFFFFF',
-    fontSize: 8.5,
-    fontWeight: '700',
-  },
-  gridScroll: { flex: 1 },
-  gridContainer: { flexDirection: 'row', position: 'relative' },
-  timeGutter: { width: 46, backgroundColor: '#F3F4F6' },
-  timeCell: {
-    justifyContent: 'flex-start',
-    alignItems: 'center',
-    paddingTop: 2,
-    borderBottomWidth: 1,
-    borderColor: '#E5E7EB',
-  },
-  timeText: { fontSize: 10, color: '#6B7280' },
-  dayColumn: {
-    flex: 1,
-    position: 'relative',
-    borderLeftWidth: 1,
-    borderColor: '#E5E7EB',
-  },
-  gridCell: { borderBottomWidth: 1, borderColor: '#F3F4F6' },
-  currentTimeLineContainer: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    zIndex: 6,
-  },
-  currentTimeBadge: {
-    width: 44,
-    backgroundColor: 'rgba(150, 150, 150, 0.5)',
-    paddingVertical: 1.5,
-    borderRadius: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  currentTimeBadgeText: {
-    color: '#374151',
-    fontSize: 9,
-    fontWeight: '800',
-  },
-  currentTimeDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    backgroundColor: 'rgba(150, 150, 150, 0.5)',
-    marginLeft: -2,
-  },
-  currentTimeHorizontalBar: {
-    flex: 1,
-    height: 2,
-    backgroundColor: 'rgba(150, 150, 150, 0.5)',
-  },
-  eventBlock: {
-    position: 'absolute',
-    borderRadius: 5,
-    paddingHorizontal: 4,
-    paddingVertical: 3,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.4)',
-    overflow: 'hidden',
-    zIndex: 5,
-  },
-  examEventBlock: {
-    borderWidth: 2,
-    borderColor: '#FDE047',
-    zIndex: 8,
-  },
-  taskEventBlock: {
-    borderWidth: 1.5,
-    borderStyle: 'dashed',
-    borderColor: '#FFFFFF',
-    zIndex: 7,
-  },
-  eventBlockHighlighted: {
-    borderWidth: 2.5,
-    borderColor: '#111827',
-    zIndex: 10,
-    elevation: 6,
-  },
-  eventTitle: {
-    color: '#fff',
-    fontWeight: 'bold',
-    fontSize: 9.5,
-    lineHeight: 12,
-  },
-  eventLine: {
-    color: '#F3F4F6',
-    fontSize: 8.5,
-    lineHeight: 11,
-  },
-  myCoursesSection: {
-    backgroundColor: '#FFFFFF',
-    borderTopWidth: 1,
-    borderColor: '#D1D5DB',
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-  },
-  myCoursesSectionCompact: {
-    paddingVertical: 6,
-  },
-  myCoursesSectionLandscape: {
-    width: 250,
-    borderTopWidth: 0,
-    borderLeftWidth: 1,
-    borderColor: '#D1D5DB',
-    paddingVertical: 10,
-    paddingHorizontal: 10,
-  },
-  myCoursesHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  myCoursesTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-  },
-  pinToggleBtn: {
-    width: 26,
-    height: 26,
-    borderRadius: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-  },
-  pinToggleBtnActive: {
-    backgroundColor: '#DBEAFE',
-    borderColor: '#3B82F6',
-  },
-  pinToggleBtnInactive: {
-    backgroundColor: '#F3F4F6',
-    borderColor: '#D1D5DB',
-  },
-  pinToggleIcon: {
-    fontSize: 13,
-  },
-  pinToggleIconUnpinned: {
-    opacity: 0.45,
-  },
-  myCoursePillMinimal: {
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    minWidth: 155,
-    maxWidth: 230,
-  },
-  myCourseMinimalRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  myCourseTaskCountBadge: {
-    backgroundColor: '#F3F4F6',
-    borderWidth: 1,
-    borderColor: '#D1D5DB',
-    borderRadius: 10,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-  },
-  myCourseTaskCountText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: '#4B5563',
-  },
-  myCoursesTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#111827',
-  },
-  addTaskHeaderLink: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#EC4899',
-  },
-  myCoursesHint: {
-    fontSize: 10,
-    color: '#6B7280',
-  },
-  clearHighlightText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#2563EB',
-  },
-  emptyMyCoursesText: {
-    fontSize: 12,
-    color: '#6B7280',
-    paddingVertical: 4,
-  },
-  myCoursesList: {
-    flexDirection: 'row',
-    gap: 10,
-    paddingVertical: 2,
-  },
-  myCoursesListLandscape: {
-    flexDirection: 'column',
-    gap: 8,
-    paddingBottom: 12,
-  },
-  myCoursePill: {
-    backgroundColor: '#F9FAFB',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-    borderLeftWidth: 5,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    minWidth: 185,
-    maxWidth: 260,
-  },
-  myCoursePillLandscape: {
-    minWidth: 0,
-    maxWidth: '100%',
-    width: '100%',
-  },
-  myCoursePillSelected: {
-    backgroundColor: '#EFF6FF',
-    borderColor: '#2563EB',
-    borderWidth: 1.5,
-    borderLeftWidth: 5,
-  },
-  myCoursePillHidden: {
-    backgroundColor: '#F3F4F6',
-    opacity: 0.55,
-  },
-  textStrikethrough: {
-    textDecorationLine: 'line-through',
-    color: '#9CA3AF',
-  },
-  myCoursePillTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  myCourseCode: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#4B5563',
-  },
-  myCourseName: {
-    flex: 1,
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#111827',
-  },
-  quickAddTaskIconBtn: {
-    backgroundColor: '#FCE7F3',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  quickAddTaskIconText: {
-    fontSize: 9.5,
-    fontWeight: '700',
-    color: '#BE185D',
-  },
-  myCourseSub: {
-    fontSize: 11,
-    color: '#6B7280',
-    marginTop: 2,
-  },
-  myCourseExamsText: {
-    fontSize: 10,
-    color: '#B91C1C',
-    fontWeight: '600',
-    marginTop: 2,
-  },
-  courseTasksList: {
-    marginTop: 5,
-    paddingTop: 4,
-    borderTopWidth: 1,
-    borderTopColor: '#E5E7EB',
-    gap: 4,
-  },
-  courseTaskItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#F3F4F6',
-    borderLeftWidth: 3.5,
-    borderLeftColor: '#3B82F6',
-    borderRadius: 5,
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-  },
-  courseTaskTitle: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: '#111827',
-  },
-  courseTaskCountdown: {
-    fontSize: 9.5,
-    fontWeight: '600',
-    color: '#4B5563',
-  },
-  deleteTaskBtnText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#6B7280',
-    paddingHorizontal: 3,
-  },
-  taskDetailCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    padding: 18,
-    elevation: 8,
-  },
-  taskDetailHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 10,
-  },
-  taskDetailCourseBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
-    maxWidth: '75%',
-  },
-  taskDetailCourseBadgeText: {
-    color: '#FFFFFF',
-    fontSize: 11.5,
-    fontWeight: '700',
-  },
-  taskDetailSourceChip: {
-    backgroundColor: '#F3F4F6',
-    borderWidth: 1,
-    borderColor: '#D1D5DB',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  taskDetailSourceText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#374151',
-  },
-  taskDetailTitle: {
-    fontSize: 19,
-    fontWeight: '800',
-    color: '#111827',
-    marginBottom: 12,
-  },
-  taskDetailMetaBox: {
-    backgroundColor: '#F9FAFB',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 10,
-  },
-  taskDetailMetaLabel: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: '#6B7280',
-    marginBottom: 4,
-  },
-  taskDetailMetaValue: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#111827',
-    marginBottom: 4,
-  },
-  taskDetailCountdownText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#2563EB',
-  },
-  taskDetailDescBox: {
-    backgroundColor: '#F9FAFB',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 6,
-  },
-  taskDetailDescText: {
-    fontSize: 13,
-    lineHeight: 19,
-    color: '#374151',
-  },
-  presetChipsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginBottom: 8,
-  },
-  presetChip: {
-    backgroundColor: '#FCE7F3',
-    borderWidth: 1,
-    borderColor: '#F472B6',
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  presetChipText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#9D174D',
-  },
-  modalContainer: { flex: 1, padding: 16, backgroundColor: '#fff' },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  modalTitle: { fontSize: 20, fontWeight: 'bold' },
-  closeText: { color: '#3B82F6', fontSize: 16, fontWeight: '600' },
-  searchInput: {
-    borderWidth: 1,
-    borderColor: '#D1D5DB',
-    borderRadius: 8,
-    padding: 10,
-    marginBottom: 10,
-  },
-  filterSection: {
-    marginBottom: 12,
-  },
-  filterSectionLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#374151',
-    marginBottom: 6,
-  },
-  filterChipsRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  filterChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 16,
-    borderWidth: 1,
-  },
-  filterChipIncluded: {
-    backgroundColor: '#DBEAFE',
-    borderColor: '#2563EB',
-  },
-  filterChipExcluded: {
-    backgroundColor: '#F3F4F6',
-    borderColor: '#D1D5DB',
-  },
-  filterChipText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  filterChipTextIncluded: {
-    color: '#1E40AF',
-  },
-  filterChipTextExcluded: {
-    color: '#6B7280',
-  },
-  centerLoading: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-  },
-  loadingSubText: {
-    marginTop: 10,
-    color: '#6B7280',
-    fontSize: 13,
-    textAlign: 'center',
-  },
-  courseCard: {
-    backgroundColor: '#F9FAFB',
-    padding: 12,
-    borderRadius: 8,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-  },
-  courseHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  courseTitle: { fontSize: 15, fontWeight: 'bold' },
-  courseExamSubText: {
-    fontSize: 11,
-    color: '#B91C1C',
-    fontWeight: '600',
-    marginTop: 3,
-  },
-  expandActionText: { color: '#2563EB', fontSize: 12, fontWeight: '600' },
-  groupCategoryContainer: {
-    marginTop: 10,
-    borderRadius: 8,
-    borderLeftWidth: 4,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-  },
-  groupCategoryHeader: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  groupCategoryTitle: {
-    color: '#fff',
-    fontWeight: '700',
-    fontSize: 12,
-  },
-  groupRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    borderTopWidth: 1,
-    borderColor: 'rgba(0,0,0,0.06)',
-  },
-  groupTitle: { fontWeight: '600', fontSize: 13, color: '#111827' },
-  groupSessions: { fontSize: 12, color: '#4B5563', marginVertical: 2 },
-  toggleGroupBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 6,
-    marginLeft: 8,
-    minWidth: 74,
-    alignItems: 'center',
-  },
-  addGroupBtn: {
-    backgroundColor: '#2563EB',
-  },
-  removeGroupBtn: {
-    backgroundColor: '#FEE2E2',
-    borderWidth: 1.5,
-    borderColor: '#EF4444',
-  },
-  removeBtnText: {
-    color: '#DC2626',
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  bottomSheetBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'flex-end',
-  },
-  bottomSheetCard: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 18,
-    borderTopRightRadius: 18,
-    padding: 18,
-    maxHeight: '80%',
-  },
-  freeTimeSubHeader: {
-    fontSize: 12,
-    color: '#6B7280',
-    marginTop: 2,
-  },
-  emptyFreeTimeBox: {
-    paddingVertical: 28,
-    paddingHorizontal: 16,
-    alignItems: 'center',
-  },
-  emptyFreeTimeTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#111827',
-    marginBottom: 6,
-  },
-  emptyFreeTimeSub: {
-    fontSize: 13,
-    color: '#6B7280',
-    textAlign: 'center',
-  },
-  spontaneousCard: {
-    backgroundColor: '#F9FAFB',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-    borderLeftWidth: 5,
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 10,
-  },
-  spontaneousTopRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-  spontaneousCourseTitle: {
-    flex: 1,
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#111827',
-    marginRight: 8,
-  },
-  startsInBadge: {
-    backgroundColor: '#EDE9FE',
-    borderWidth: 1,
-    borderColor: '#7C3AED',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 12,
-  },
-  startsInBadgeText: {
-    color: '#5B21B6',
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  spontaneousTypeText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#374151',
-    marginBottom: 6,
-  },
-  spontaneousBottomRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  spontaneousTimeText: {
-    fontSize: 12,
-    color: '#4B5563',
-    fontWeight: '600',
-  },
-  spontaneousRoomText: {
-    fontSize: 12,
-    color: '#1D4ED8',
-    fontWeight: '700',
-  },
-  inspectorCard: {
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    padding: 16,
-  },
-  inspectorTitle: { fontSize: 18, fontWeight: 'bold', marginBottom: 4 },
-  inspectorMeta: { fontSize: 13, color: '#4B5563', marginBottom: 2 },
-  inspectorLocationRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 2,
-    marginBottom: 4,
-  },
-  inspectorLocationText: {
-    flexShrink: 1,
-    marginBottom: 0,
-  },
-  navigateBuildingBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#F3F4F6',
-    borderWidth: 1.5,
-    borderColor: '#2563EB',
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  navigateBuildingBtnText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: '#2563EB',
-  },
-  aboutBodyText: {
-    fontSize: 13.5,
-    lineHeight: 20,
-    color: '#374151',
-    marginTop: 6,
-  },
-  moodleModalContainer: {
-    flex: 1,
-    backgroundColor: '#111827',
-  },
-  moodleHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    backgroundColor: '#111827',
-    borderBottomWidth: 1,
-    borderBottomColor: '#374151',
-  },
-  moodleHeaderTitle: {
-    color: '#F9FAFB',
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  moodleHeaderSub: {
-    color: '#9CA3AF',
-    fontSize: 11,
-    marginTop: 2,
-  },
-  moodleSyncBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: '#0284C7',
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-  },
-  moodleSyncBannerText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  sectionLabel: { fontSize: 13, fontWeight: '600', marginTop: 10, marginBottom: 6 },
-  colorRow: { flexDirection: 'row', gap: 10, marginBottom: 14 },
-  colorSwatch: { width: 30, height: 30, borderRadius: 15 },
-  colorSwatchSelected: { borderWidth: 3, borderColor: '#111827' },
-  inspectorActions: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 14,
-  },
-  inspectorActionsColumn: {
-    flexDirection: 'column',
-    gap: 8,
-    marginTop: 10,
-  },
-  inspectorOptionBtn: {
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    alignItems: 'center',
-  },
-  dropdownSelector: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#D1D5DB',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    backgroundColor: '#F9FAFB',
-    marginBottom: 6,
-  },
-  dropdownSelectorText: {
-    fontSize: 13,
-    color: '#111827',
-    fontWeight: '500',
-  },
-  dropdownArrow: {
-    fontSize: 12,
-    color: '#6B7280',
-  },
-  dropdownList: {
-    borderWidth: 1,
-    borderColor: '#D1D5DB',
-    borderRadius: 8,
-    backgroundColor: '#FFFFFF',
-    maxHeight: 150,
-    marginBottom: 8,
-    overflow: 'hidden',
-  },
-  dropdownOption: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F3F4F6',
-  },
-  dropdownOptionSelected: {
-    backgroundColor: '#EFF6FF',
-  },
-  dropdownOptionText: {
-    fontSize: 13,
-    color: '#1F2937',
-  },
-  dropdownColorDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-  },
-  daySelectorRow: { flexDirection: 'row', gap: 8, marginBottom: 10 },
-  dayChip: {
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 6,
-    backgroundColor: '#E5E7EB',
-  },
-  autoSectionCard: {
-    backgroundColor: '#F9FAFB',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 12,
-  },
-  autoSectionHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  autoSectionTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#111827',
-    marginBottom: 8,
-  },
-  importLinkText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#2563EB',
-  },
-  selectedCoursesWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginBottom: 10,
-  },
-  selectedCourseChip: {
-    backgroundColor: '#DBEAFE',
-    borderWidth: 1,
-    borderColor: '#3B82F6',
-    borderRadius: 14,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  selectedCourseChipText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#1E40AF',
-  },
-  autoCourseListBox: {
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-    borderRadius: 8,
-    backgroundColor: '#fff',
-    overflow: 'hidden',
-  },
-  autoCourseRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F3F4F6',
-  },
-  autoCourseRowText: {
-    flex: 1,
-    fontSize: 13,
-    color: '#1F2937',
-    marginRight: 8,
-  },
-  autoSelectBadge: {
-    backgroundColor: '#E5E7EB',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 6,
-  },
-  autoSelectBadgeActive: {
-    backgroundColor: '#2563EB',
-  },
-  autoSelectBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#374151',
-  },
-  lockedItemRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: '#F3F4F6',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 6,
-  },
-  lockedItemText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#1F2937',
-  },
-  removeLockText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#EF4444',
-  },
-  generateBtn: {
-    backgroundColor: '#F59E0B',
-    paddingVertical: 12,
-    borderRadius: 8,
-    alignItems: 'center',
-  },
-  generateBtnText: {
-    color: '#fff',
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  optionResultCard: {
-    backgroundColor: '#F9FAFB',
-    borderWidth: 1.5,
-    borderColor: '#D1D5DB',
-    borderRadius: 10,
-    padding: 12,
-    marginTop: 10,
-  },
-  optionHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  optionTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#111827',
-  },
-  optionFitBadge: {
-    backgroundColor: '#DBEAFE',
-    color: '#1E40AF',
-    fontSize: 12,
-    fontWeight: '700',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  optionSubHeading: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#047857',
-    marginBottom: 4,
-  },
-  optionItemText: {
-    fontSize: 12,
-    color: '#4B5563',
-  },
-  includedCourseRow: {
-    paddingVertical: 3,
-  },
-  includedCourseTitle: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#111827',
-  },
-  includedCourseGroups: {
-    fontSize: 12,
-    color: '#2563EB',
-    marginLeft: 12,
-  },
-  noOmittedText: {
-    fontSize: 12,
-    color: '#059669',
-    fontStyle: 'italic',
-  },
-  omittedCourseRow: {
-    backgroundColor: '#FEF2F2',
-    borderLeftWidth: 3,
-    borderLeftColor: '#EF4444',
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: 4,
-    marginTop: 4,
-  },
-  omittedCourseTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#991B1B',
-  },
-  omittedCourseReason: {
-    fontSize: 11,
-    color: '#B91C1C',
-  },
-  selectOptionBtn: {
-    backgroundColor: '#2563EB',
-    paddingVertical: 10,
-    borderRadius: 8,
-    alignItems: 'center',
-    marginTop: 12,
-  },
-  selectOptionBtnText: {
-    color: '#fff',
-    fontWeight: '700',
-    fontSize: 14,
-  },
-});
+function createAppStyles(theme: ResolvedAppTheme) {
+  return StyleSheet.create({
+    container: { flex: 1, backgroundColor: theme.primaryHeaderBg },
+    contentContainer: {
+      flex: 1,
+      flexDirection: 'column',
+      backgroundColor: theme.calendarBg,
+    },
+    contentContainerLandscape: {
+      flexDirection: 'row',
+    },
+    calendarViewportWrapper: {
+      flex: 1,
+      position: 'relative',
+      overflow: 'hidden',
+    },
+    calendarMainArea: {
+      flex: 1,
+      position: 'relative',
+    },
+    floatingFreeTimeBtn: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      width: FLOATING_BTN_SIZE,
+      height: FLOATING_BTN_SIZE,
+      borderRadius: FLOATING_BTN_SIZE / 2,
+      backgroundColor: theme.primaryHeaderBg,
+      borderWidth: 2,
+      borderColor: '#3B82F6',
+      alignItems: 'center',
+      justifyContent: 'center',
+      elevation: 10,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.35,
+      shadowRadius: 6,
+      zIndex: 50,
+    },
+    floatingFreeTimeEmoji: {
+      fontSize: 24,
+    },
+    floatingMyTasksBtn: {
+      borderColor: '#10B981',
+    },
+    floatingTasksCountBadge: {
+      position: 'absolute',
+      top: -4,
+      right: -4,
+      minWidth: 20,
+      height: 20,
+      borderRadius: 10,
+      backgroundColor: '#EF4444',
+      borderWidth: 1.5,
+      borderColor: theme.primaryHeaderBg,
+      paddingHorizontal: 4,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    floatingTasksCountBadgeText: {
+      color: '#FFFFFF',
+      fontSize: 10,
+      fontWeight: '800',
+    },
+    timePickerTriggerBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      backgroundColor: theme.cardAltBg,
+      borderWidth: 1.5,
+      borderColor: theme.borderColor,
+      borderRadius: 10,
+      paddingVertical: 11,
+      paddingHorizontal: 12,
+      marginBottom: 10,
+    },
+    timePickerTriggerIcon: {
+      fontSize: 16,
+    },
+    timePickerTriggerText: {
+      fontSize: 16,
+      fontWeight: '800',
+      color: theme.textPrimary,
+      fontVariant: ['tabular-nums'],
+    },
+    myTasksShowDoneBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: theme.cardAltBg,
+      borderWidth: 1,
+      borderColor: theme.borderColor,
+      borderRadius: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      marginBottom: 10,
+    },
+    myTasksShowDoneLabel: {
+      color: theme.textSecondary,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    myTasksItemCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: theme.cardBg,
+      borderWidth: 1,
+      borderColor: theme.borderColor,
+      borderLeftWidth: 5,
+      borderRadius: 12,
+      padding: 12,
+      marginBottom: 10,
+    },
+    myTasksItemCardOverdue: {
+      backgroundColor: theme.isDark ? 'rgba(220, 38, 38, 0.16)' : '#FEF2F2',
+      borderColor: theme.isDark ? '#EF4444' : '#FCA5A5',
+    },
+    myTasksItemCardDone: {
+      opacity: 0.55,
+      backgroundColor: theme.cardAltBg,
+    },
+    myTasksItemHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 6,
+      marginBottom: 5,
+    },
+    myTasksCourseBadge: {
+      paddingHorizontal: 8,
+      paddingVertical: 2.5,
+      borderRadius: 6,
+      maxWidth: '72%',
+    },
+    myTasksCourseBadgeText: {
+      color: '#FFFFFF',
+      fontSize: 10.5,
+      fontWeight: '700',
+    },
+    myTasksOverdueBadge: {
+      backgroundColor: '#DC2626',
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 5,
+    },
+    myTasksOverdueBadgeText: {
+      color: '#FFFFFF',
+      fontSize: 9.5,
+      fontWeight: '800',
+    },
+    myTasksCompletedBadge: {
+      backgroundColor: theme.cardAltBg,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 5,
+    },
+    myTasksCompletedBadgeText: {
+      color: theme.textSecondary,
+      fontSize: 9.5,
+      fontWeight: '800',
+    },
+    myTasksSourceLabel: {
+      color: theme.textMuted,
+      fontSize: 10.5,
+      fontWeight: '700',
+    },
+    myTasksItemTitle: {
+      color: theme.textPrimary,
+      fontSize: 14.5,
+      fontWeight: '800',
+      marginBottom: 3,
+    },
+    myTasksItemTitleDone: {
+      textDecorationLine: 'line-through',
+      color: theme.textMuted,
+    },
+    myTasksItemDueText: {
+      color: theme.textSecondary,
+      fontSize: 12,
+      fontWeight: '600',
+      marginBottom: 2,
+    },
+    myTasksItemCountdown: {
+      color: theme.isDark ? '#60A5FA' : '#2563EB',
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    myTasksItemCountdownUrgent: {
+      color: theme.isDark ? '#F87171' : '#DC2626',
+      fontWeight: '800',
+    },
+    myTasksDoneBtn: {
+      backgroundColor: '#10B981',
+      borderRadius: 10,
+      paddingVertical: 10,
+      paddingHorizontal: 13,
+      alignItems: 'center',
+      justifyContent: 'center',
+      elevation: 2,
+    },
+    myTasksDoneBtnText: {
+      color: '#FFFFFF',
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    myTasksUndoneBtn: {
+      backgroundColor: '#6B7280',
+      borderRadius: 10,
+      paddingVertical: 10,
+      paddingHorizontal: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+      elevation: 1,
+    },
+    myTasksUndoneBtnText: {
+      color: '#FFFFFF',
+      fontSize: 11.5,
+      fontWeight: '800',
+    },
+    header: {
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+      alignItems: 'center',
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      backgroundColor: theme.primaryHeaderBg,
+      gap: 8,
+    },
+    zoomResetBadge: {
+      backgroundColor: theme.primaryButtonBg,
+      borderWidth: 1,
+      borderColor: theme.primaryBorder,
+      paddingHorizontal: 7,
+      paddingVertical: 5,
+      borderRadius: 6,
+    },
+    zoomResetText: {
+      color: theme.onPrimaryText,
+      fontSize: 11,
+      fontWeight: '600',
+    },
+    spoonMenuBtn: {
+      backgroundColor: theme.primaryButtonBg,
+      borderWidth: 1,
+      borderColor: theme.primaryBorder,
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    spoonMenuEmoji: {
+      fontSize: 20,
+    },
+    spoonMenuBackdrop: {
+      flex: 1,
+      backgroundColor: 'rgba(0,0,0,0.25)',
+      alignItems: 'flex-end',
+      paddingTop: 52,
+      paddingRight: 12,
+    },
+    spoonDropdownMenu: {
+      backgroundColor: theme.settingsCardBg,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: theme.settingsBorder,
+      minWidth: 210,
+      paddingVertical: 4,
+      elevation: 10,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.3,
+      shadowRadius: 6,
+    },
+    spoonMenuItem: {
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.settingsBorder,
+    },
+    spoonMenuItemText: {
+      color: theme.textPrimary,
+      fontSize: 14,
+      fontWeight: '700',
+    },
+    settingsModalCard: {
+      backgroundColor: theme.settingsCardBg,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: theme.settingsBorder,
+      padding: 18,
+      elevation: 12,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.35,
+      shadowRadius: 10,
+    },
+    settingsHeaderRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'flex-start',
+      borderBottomWidth: 1,
+      borderBottomColor: theme.settingsBorder,
+      paddingBottom: 12,
+      marginBottom: 8,
+    },
+    settingsHeaderTitle: {
+      color: theme.textPrimary,
+      fontSize: 20,
+      fontWeight: '800',
+    },
+    settingsHeaderSubtitle: {
+      color: theme.textSecondary,
+      fontSize: 12,
+      marginTop: 2,
+    },
+    settingsHeaderCloseIcon: {
+      color: theme.textSecondary,
+      fontSize: 18,
+      fontWeight: '700',
+      paddingHorizontal: 4,
+    },
+    settingsSectionLabel: {
+      color: theme.textSecondary,
+      fontSize: 11,
+      fontWeight: '800',
+      letterSpacing: 0.6,
+      marginTop: 10,
+      marginBottom: 6,
+    },
+    settingsGroupBox: {
+      backgroundColor: theme.settingsGroupBg,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: theme.settingsBorder,
+      overflow: 'hidden',
+    },
+    settingsOptionRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 14,
+      paddingVertical: 13,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.settingsRowBorder,
+    },
+    settingsOptionRowLast: {
+      borderBottomWidth: 0,
+    },
+    settingsOptionText: {
+      color: theme.textPrimary,
+      fontSize: 15,
+      fontWeight: '700',
+    },
+    settingsDisabledOptionText: {
+      color: theme.textMuted,
+    },
+    settingsToggleLabelText: {
+      flex: 1,
+      fontSize: 13.5,
+      lineHeight: 18,
+      marginRight: 10,
+    },
+    settingsOptionChevron: {
+      color: theme.textMuted,
+      fontSize: 18,
+      fontWeight: '700',
+    },
+    settingsThemeModeRow: {
+      flexDirection: 'row',
+      gap: 8,
+      marginTop: 4,
+    },
+    settingsThemeModeBtn: {
+      flex: 1,
+      backgroundColor: theme.settingsControlBg,
+      borderWidth: 1,
+      borderColor: theme.settingsBorder,
+      borderRadius: 8,
+      paddingVertical: 8,
+      paddingHorizontal: 6,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    settingsThemeModeBtnActive: {
+      backgroundColor: '#2563EB',
+      borderColor: '#60A5FA',
+    },
+    settingsThemeModeBtnText: {
+      color: theme.textSecondary,
+      fontSize: 12.5,
+      fontWeight: '700',
+    },
+    settingsThemeModeBtnTextActive: {
+      color: '#FFFFFF',
+      fontWeight: '800',
+    },
+    cloudAccountCard: {
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      gap: 10,
+    },
+    cloudAccountHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    cloudAccountIdentity: {
+      flex: 1,
+    },
+    cloudAccountNameText: {
+      color: theme.textPrimary,
+      fontSize: 14,
+      fontWeight: '700',
+    },
+    cloudAccountEmailText: {
+      color: theme.textSecondary,
+      fontSize: 12,
+      marginTop: 1,
+    },
+    cloudStatusBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: theme.settingsBorder,
+      backgroundColor: theme.settingsControlBg,
+      gap: 5,
+    },
+    cloudStatusBadgeSynced: {
+      backgroundColor: 'rgba(16, 185, 129, 0.14)',
+      borderColor: 'rgba(16, 185, 129, 0.45)',
+    },
+    cloudStatusBadgeSyncing: {
+      backgroundColor: 'rgba(59, 130, 246, 0.14)',
+      borderColor: 'rgba(59, 130, 246, 0.45)',
+    },
+    cloudStatusBadgeOffline: {
+      backgroundColor: 'rgba(245, 158, 11, 0.14)',
+      borderColor: 'rgba(245, 158, 11, 0.45)',
+    },
+    cloudStatusDot: {
+      width: 7,
+      height: 7,
+      borderRadius: 4,
+      backgroundColor: '#9CA3AF',
+    },
+    cloudStatusDotSynced: {
+      backgroundColor: '#10B981',
+    },
+    cloudStatusDotSyncing: {
+      backgroundColor: '#3B82F6',
+    },
+    cloudStatusDotOffline: {
+      backgroundColor: '#F59E0B',
+    },
+    cloudStatusBadgeText: {
+      color: theme.textPrimary,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    cloudAccountActionsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    cloudActionBtn: {
+      paddingVertical: 8,
+      paddingHorizontal: 12,
+      borderRadius: 8,
+      borderWidth: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    cloudActionBtnDisabled: {
+      opacity: 0.6,
+    },
+    cloudSyncNowBtn: {
+      flex: 1,
+      backgroundColor: '#1D4ED8',
+      borderColor: '#3B82F6',
+    },
+    cloudSyncNowBtnText: {
+      color: '#FFFFFF',
+      fontSize: 12.5,
+      fontWeight: '700',
+    },
+    cloudSignOutBtn: {
+      backgroundColor: theme.settingsControlBg,
+      borderColor: theme.settingsBorder,
+    },
+    cloudSignOutBtnText: {
+      color: theme.textSecondary,
+      fontSize: 12.5,
+      fontWeight: '700',
+    },
+    cloudSignInContainer: {
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      gap: 6,
+    },
+    cloudGoogleSignInBtn: {
+      backgroundColor: '#2563EB',
+      borderColor: '#3B82F6',
+      borderWidth: 1,
+      borderRadius: 8,
+      paddingVertical: 10,
+      paddingHorizontal: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    cloudGoogleSignInBtnText: {
+      color: '#FFFFFF',
+      fontSize: 13.5,
+      fontWeight: '800',
+    },
+    cloudSignInSubText: {
+      color: theme.textSecondary,
+      fontSize: 11,
+      lineHeight: 15,
+      textAlign: 'center',
+    },
+    cloudGoogleSignInBtnNativeDisabled: {
+      backgroundColor: theme.settingsControlBg,
+      borderColor: theme.settingsBorder,
+      opacity: 0.65,
+    },
+    cloudNativeComingSoonTitle: {
+      color: theme.textSecondary,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    cloudNativeComingSoonNote: {
+      color: theme.textMuted,
+      fontSize: 11,
+      fontStyle: 'italic',
+      textAlign: 'center',
+    },
+    settingsPaletteContainer: {
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+    },
+    settingsDurationContainer: {
+      paddingHorizontal: 14,
+      paddingVertical: 11,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.settingsRowBorder,
+    },
+    settingsDurationHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    settingsDurationDropdownBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: theme.settingsControlBg,
+      borderWidth: 1,
+      borderColor: '#3B82F6',
+      borderRadius: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+    },
+    settingsDurationDropdownBtnText: {
+      color: theme.textPrimary,
+      fontSize: 13.5,
+      fontWeight: '800',
+    },
+    settingsDurationDropdownArrow: {
+      color: '#60A5FA',
+      fontSize: 10,
+      fontWeight: '700',
+    },
+    settingsDurationChipsGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+      marginTop: 10,
+    },
+    settingsDurationOptionChip: {
+      flex: 1,
+      minWidth: 52,
+      backgroundColor: theme.settingsControlBg,
+      borderWidth: 1,
+      borderColor: theme.settingsBorder,
+      borderRadius: 8,
+      paddingVertical: 7,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    settingsDurationOptionChipActive: {
+      backgroundColor: '#2563EB',
+      borderColor: '#60A5FA',
+    },
+    settingsDurationOptionChipText: {
+      color: theme.textSecondary,
+      fontSize: 12.5,
+      fontWeight: '700',
+    },
+    settingsDurationOptionChipTextActive: {
+      color: '#FFFFFF',
+      fontWeight: '800',
+    },
+    settingsPaletteHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 8,
+    },
+    settingsPaletteHeaderRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    settingsPaletteSubText: {
+      color: theme.textSecondary,
+      fontSize: 11,
+      marginTop: 2,
+    },
+    settingsPaletteModeRow: {
+      flexDirection: 'row',
+      gap: 6,
+      marginBottom: 10,
+    },
+    settingsPaletteModeBtn: {
+      flex: 1,
+      backgroundColor: theme.settingsControlBg,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: theme.settingsBorder,
+      paddingHorizontal: 6,
+      paddingVertical: 7,
+      alignItems: 'center',
+    },
+    settingsPaletteModeBtnActive: {
+      backgroundColor: '#1D4ED8',
+      borderColor: '#60A5FA',
+    },
+    settingsPaletteModeTitle: {
+      color: theme.textPrimary,
+      fontSize: 11,
+      fontWeight: '800',
+    },
+    settingsPaletteModeDesc: {
+      color: theme.textSecondary,
+      fontSize: 9.5,
+      fontWeight: '600',
+      marginTop: 1,
+    },
+    settingsPaletteResetBtn: {
+      backgroundColor: theme.settingsControlBg,
+      borderWidth: 1,
+      borderColor: theme.settingsBorder,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 6,
+    },
+    settingsPaletteResetText: {
+      color: theme.textPrimary,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    settingsPaletteInputRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginBottom: 6,
+    },
+    settingsPaletteTapHint: {
+      color: theme.textMuted,
+      fontSize: 10,
+      marginBottom: 8,
+    },
+    settingsPaletteHexInput: {
+      flex: 1,
+      backgroundColor: theme.settingsControlBg,
+      color: theme.textPrimary,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: theme.settingsBorder,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    settingsPaletteApplyBtn: {
+      backgroundColor: '#2563EB',
+      borderRadius: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+    },
+    settingsPaletteApplyBtnText: {
+      color: '#FFFFFF',
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    settingsPaletteQuickRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginBottom: 10,
+      flexWrap: 'wrap',
+    },
+    settingsPaletteQuickDot: {
+      width: 24,
+      height: 24,
+      borderRadius: 12,
+      borderWidth: 1.5,
+      borderColor: theme.isDark
+        ? 'rgba(255,255,255,0.35)'
+        : 'rgba(15,23,42,0.25)',
+    },
+    settingsPaletteQuickDotSelected: {
+      borderWidth: 2.5,
+      borderColor: theme.textPrimary,
+    },
+    settingsPalettePreviewTitle: {
+      color: theme.textSecondary,
+      fontSize: 11,
+      fontWeight: '700',
+      marginBottom: 6,
+    },
+    settingsPalettePreviewRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      gap: 4,
+    },
+    settingsPalettePreviewItem: {
+      flex: 1,
+      alignItems: 'center',
+    },
+    settingsPalettePreviewSwatch: {
+      width: '100%',
+      height: 26,
+      borderRadius: 6,
+      borderWidth: 1,
+      borderColor: theme.isDark
+        ? 'rgba(255,255,255,0.25)'
+        : 'rgba(15,23,42,0.2)',
+    },
+    settingsPalettePreviewSwatchBase: {
+      borderWidth: 2,
+      borderColor: theme.textPrimary,
+    },
+    settingsPalettePreviewDeg: {
+      color: theme.textSecondary,
+      fontSize: 9,
+      fontWeight: '700',
+      marginTop: 3,
+    },
+    settingsPalettePreviewHex: {
+      color: theme.textSecondary,
+      fontSize: 7.5,
+      fontWeight: '600',
+      marginTop: 1,
+    },
+    settingsQuickToolsGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
+    settingsQuickToolBtn: {
+      backgroundColor: theme.settingsGroupBg,
+      borderWidth: 1,
+      borderColor: theme.settingsBorder,
+      borderRadius: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+    },
+    settingsQuickToolText: {
+      color: theme.textPrimary,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    settingsCloseBtn: {
+      backgroundColor: '#2563EB',
+      borderRadius: 10,
+      paddingVertical: 12,
+      alignItems: 'center',
+      marginTop: 16,
+    },
+    settingsCloseBtnText: {
+      color: '#FFFFFF',
+      fontSize: 15,
+      fontWeight: '800',
+    },
+    floatingToastBanner: {
+      position: 'absolute',
+      bottom: 24,
+      left: 16,
+      right: 16,
+      borderRadius: 12,
+      paddingHorizontal: 14,
+      paddingVertical: 11,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      elevation: 10,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.3,
+      shadowRadius: 6,
+      zIndex: 999,
+    },
+    floatingToastSuccess: {
+      backgroundColor: '#065F46',
+      borderWidth: 1,
+      borderColor: '#10B981',
+    },
+    floatingToastWarning: {
+      backgroundColor: '#7F1D1D',
+      borderWidth: 1,
+      borderColor: '#EF4444',
+    },
+    floatingToastText: {
+      color: '#FFFFFF',
+      fontSize: 13,
+      fontWeight: '700',
+      flex: 1,
+      textAlign: 'right',
+    },
+    floatingToastActionBtn: {
+      backgroundColor: 'rgba(255,255,255,0.2)',
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 8,
+      marginLeft: 10,
+    },
+    floatingToastActionText: {
+      color: '#FFFFFF',
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    btn: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: 6 },
+    btnText: { color: '#fff', fontWeight: '700', fontSize: 11 },
+    dateNavigationBar: {
+      backgroundColor: theme.primaryNavBarBg,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderBottomWidth: 1,
+      borderColor: theme.primaryBorder,
+    },
+    dateNavRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+    },
+    weekNavBtn: {
+      backgroundColor: theme.primaryButtonBg,
+      borderWidth: 1,
+      borderColor: theme.primaryBorder,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 6,
+    },
+    weekNavBtnText: {
+      color: theme.onPrimaryText,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    weekRangeCenter: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    weekRangeTitle: {
+      color: theme.onPrimaryText,
+      fontSize: 12.5,
+      fontWeight: '700',
+    },
+    todayChip: {
+      backgroundColor: '#2563EB',
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 10,
+    },
+    todayChipText: {
+      color: '#fff',
+      fontSize: 10,
+      fontWeight: '700',
+    },
+    examChipsRow: {
+      flexDirection: 'row',
+      gap: 8,
+      paddingTop: 6,
+      paddingBottom: 2,
+    },
+    examJumpChip: {
+      backgroundColor: '#FEF2F2',
+      borderWidth: 1,
+      borderColor: '#EF4444',
+      paddingHorizontal: 9,
+      paddingVertical: 3,
+      borderRadius: 12,
+    },
+    examJumpChipActive: {
+      backgroundColor: '#DC2626',
+      borderColor: '#991B1B',
+    },
+    examJumpChipText: {
+      color: '#991B1B',
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    dayHeaderRow: {
+      flexDirection: 'row',
+      backgroundColor: theme.dayHeaderBg,
+      borderBottomWidth: 1,
+      borderColor: theme.dayHeaderBorder,
+    },
+    timeGutterHeader: { width: 46 },
+    dayHeaderCell: {
+      flex: 1,
+      paddingVertical: 5,
+      alignItems: 'center',
+    },
+    dayHeaderCellToday: {
+      backgroundColor: theme.dayHeaderTodayBg,
+    },
+    dayHeaderText: {
+      fontWeight: '700',
+      fontSize: 12,
+      color: theme.dayHeaderText,
+    },
+    dayDateSubText: {
+      fontSize: 10,
+      color: theme.dayDateSubText,
+      marginTop: 1,
+    },
+    dayHeaderTextToday: {
+      color: theme.dayHeaderTodayText,
+      fontWeight: '800',
+    },
+    pinnedDayTasksContainer: {
+      width: '94%',
+      marginTop: 3,
+      gap: 2,
+    },
+    pinnedDayTaskChip: {
+      borderRadius: 4,
+      paddingHorizontal: 4,
+      paddingVertical: 2,
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.45)',
+    },
+    pinnedDayTaskChipText: {
+      color: '#FFFFFF',
+      fontSize: 8.5,
+      fontWeight: '700',
+    },
+    gridScroll: { flex: 1 },
+    gridContainer: { flexDirection: 'row', position: 'relative' },
+    timeGutter: { width: 46, backgroundColor: theme.timeGutterBg },
+    timeCell: {
+      justifyContent: 'flex-start',
+      alignItems: 'center',
+      paddingTop: 2,
+      borderBottomWidth: 1,
+      borderColor: theme.gridLineMajor,
+    },
+    timeText: { fontSize: 10, color: theme.timeText },
+    dayColumn: {
+      flex: 1,
+      position: 'relative',
+      borderLeftWidth: 1,
+      borderColor: theme.gridLineMajor,
+    },
+    gridCell: { borderBottomWidth: 1, borderColor: theme.gridLineMinor },
+    currentTimeLineContainer: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      flexDirection: 'row',
+      alignItems: 'center',
+      zIndex: 6,
+    },
+    currentTimeBadge: {
+      width: 44,
+      backgroundColor: 'rgba(150, 150, 150, 0.5)',
+      paddingVertical: 1.5,
+      borderRadius: 4,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    currentTimeBadgeText: {
+      color: theme.textPrimary,
+      fontSize: 9,
+      fontWeight: '800',
+    },
+    currentTimeDot: {
+      width: 7,
+      height: 7,
+      borderRadius: 3.5,
+      backgroundColor: 'rgba(150, 150, 150, 0.5)',
+      marginLeft: -2,
+    },
+    currentTimeHorizontalBar: {
+      flex: 1,
+      height: 2,
+      backgroundColor: 'rgba(150, 150, 150, 0.5)',
+    },
+    eventBlock: {
+      position: 'absolute',
+      borderRadius: 5,
+      paddingHorizontal: 4,
+      paddingVertical: 3,
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.4)',
+      overflow: 'hidden',
+      zIndex: 5,
+    },
+    examEventBlock: {
+      borderWidth: 2,
+      borderColor: '#FDE047',
+      zIndex: 8,
+    },
+    taskEventBlock: {
+      borderWidth: 1.5,
+      borderStyle: 'dashed',
+      borderColor: '#FFFFFF',
+      zIndex: 7,
+    },
+    eventBlockHighlighted: {
+      borderWidth: 2.5,
+      borderColor: theme.isDark ? '#FDE047' : '#111827',
+      zIndex: 10,
+      elevation: 6,
+    },
+    eventTitle: {
+      color: '#fff',
+      fontWeight: 'bold',
+      fontSize: 9.5,
+      lineHeight: 12,
+    },
+    eventLine: {
+      color: '#F3F4F6',
+      fontSize: 8.5,
+      lineHeight: 11,
+    },
+    myCoursesSection: {
+      backgroundColor: theme.surfaceBg,
+      borderTopWidth: 1,
+      borderColor: theme.borderColor,
+      paddingVertical: 10,
+      paddingHorizontal: 12,
+    },
+    myCoursesSectionCompact: {
+      paddingVertical: 6,
+    },
+    myCoursesSectionLandscape: {
+      width: 250,
+      borderTopWidth: 0,
+      borderLeftWidth: 1,
+      borderColor: theme.borderColor,
+      paddingVertical: 10,
+      paddingHorizontal: 10,
+    },
+    myCoursesHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 8,
+    },
+    myCoursesTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+    },
+    pinToggleBtn: {
+      width: 26,
+      height: 26,
+      borderRadius: 6,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1,
+    },
+    pinToggleBtnActive: {
+      backgroundColor: theme.isDark ? 'rgba(37, 99, 235, 0.28)' : '#DBEAFE',
+      borderColor: '#3B82F6',
+    },
+    pinToggleBtnInactive: {
+      backgroundColor: theme.cardAltBg,
+      borderColor: theme.borderColor,
+    },
+    pinToggleIcon: {
+      fontSize: 13,
+    },
+    pinToggleIconUnpinned: {
+      opacity: 0.45,
+    },
+    myCoursePillMinimal: {
+      paddingVertical: 6,
+      paddingHorizontal: 10,
+      minWidth: 155,
+      maxWidth: 230,
+    },
+    myCourseMinimalRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    myCourseTaskCountBadge: {
+      backgroundColor: theme.cardAltBg,
+      borderWidth: 1,
+      borderColor: theme.borderColor,
+      borderRadius: 10,
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+    },
+    myCourseTaskCountText: {
+      fontSize: 10.5,
+      fontWeight: '700',
+      color: theme.textSecondary,
+    },
+    myCoursesTitle: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: theme.textPrimary,
+    },
+    addTaskHeaderLink: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: '#EC4899',
+    },
+    myCoursesHint: {
+      fontSize: 10,
+      color: theme.textMuted,
+    },
+    clearHighlightText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: theme.isDark ? '#60A5FA' : '#2563EB',
+    },
+    emptyMyCoursesText: {
+      fontSize: 12,
+      color: theme.textMuted,
+      paddingVertical: 4,
+    },
+    myCoursesList: {
+      flexDirection: 'row',
+      gap: 10,
+      paddingVertical: 2,
+    },
+    myCoursesListLandscape: {
+      flexDirection: 'column',
+      gap: 8,
+      paddingBottom: 12,
+    },
+    myCoursePill: {
+      backgroundColor: theme.cardBg,
+      borderWidth: 1,
+      borderColor: theme.borderColor,
+      borderLeftWidth: 5,
+      borderRadius: 8,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+      minWidth: 185,
+      maxWidth: 260,
+    },
+    myCoursePillLandscape: {
+      minWidth: 0,
+      maxWidth: '100%',
+      width: '100%',
+    },
+    myCoursePillSelected: {
+      backgroundColor: theme.isDark ? 'rgba(37, 99, 235, 0.22)' : '#EFF6FF',
+      borderColor: '#2563EB',
+      borderWidth: 1.5,
+      borderLeftWidth: 5,
+    },
+    myCoursePillHidden: {
+      backgroundColor: theme.cardAltBg,
+      opacity: 0.55,
+    },
+    textStrikethrough: {
+      textDecorationLine: 'line-through',
+      color: theme.textMuted,
+    },
+    myCoursePillTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+    },
+    myCourseCode: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: theme.textSecondary,
+    },
+    myCourseName: {
+      flex: 1,
+      fontSize: 12,
+      fontWeight: '700',
+      color: theme.textPrimary,
+    },
+    quickAddTaskIconBtn: {
+      backgroundColor: theme.isDark ? 'rgba(236, 72, 153, 0.2)' : '#FCE7F3',
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 6,
+    },
+    quickAddTaskIconText: {
+      fontSize: 9.5,
+      fontWeight: '700',
+      color: theme.isDark ? '#F472B6' : '#BE185D',
+    },
+    myCourseSub: {
+      fontSize: 11,
+      color: theme.textMuted,
+      marginTop: 2,
+    },
+    myCourseExamsText: {
+      fontSize: 10,
+      color: theme.isDark ? '#F87171' : '#B91C1C',
+      fontWeight: '600',
+      marginTop: 2,
+    },
+    courseTasksList: {
+      marginTop: 5,
+      paddingTop: 4,
+      borderTopWidth: 1,
+      borderTopColor: theme.borderColor,
+      gap: 4,
+    },
+    courseTaskItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: theme.cardAltBg,
+      borderLeftWidth: 3.5,
+      borderLeftColor: '#3B82F6',
+      borderRadius: 5,
+      paddingHorizontal: 6,
+      paddingVertical: 4,
+    },
+    courseTaskTitle: {
+      fontSize: 10.5,
+      fontWeight: '700',
+      color: theme.textPrimary,
+    },
+    courseTaskCountdown: {
+      fontSize: 9.5,
+      fontWeight: '600',
+      color: theme.textSecondary,
+    },
+    deleteTaskBtnText: {
+      fontSize: 11,
+      fontWeight: '800',
+      color: theme.textMuted,
+      paddingHorizontal: 3,
+    },
+    taskDetailCard: {
+      backgroundColor: theme.surfaceBg,
+      borderWidth: 1,
+      borderColor: theme.borderColor,
+      borderRadius: 14,
+      padding: 18,
+      elevation: 8,
+    },
+    taskDetailHeaderRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 8,
+      marginBottom: 10,
+    },
+    taskDetailCourseBadge: {
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 8,
+      maxWidth: '75%',
+    },
+    taskDetailCourseBadgeText: {
+      color: '#FFFFFF',
+      fontSize: 11.5,
+      fontWeight: '700',
+    },
+    taskDetailSourceChip: {
+      backgroundColor: theme.cardAltBg,
+      borderWidth: 1,
+      borderColor: theme.borderColor,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 8,
+    },
+    taskDetailSourceText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: theme.textSecondary,
+    },
+    taskDetailTitle: {
+      fontSize: 19,
+      fontWeight: '800',
+      color: theme.textPrimary,
+      marginBottom: 12,
+    },
+    taskDetailMetaBox: {
+      backgroundColor: theme.cardBg,
+      borderWidth: 1,
+      borderColor: theme.borderColor,
+      borderRadius: 10,
+      padding: 12,
+      marginBottom: 10,
+    },
+    taskDetailMetaLabel: {
+      fontSize: 11.5,
+      fontWeight: '700',
+      color: theme.textMuted,
+      marginBottom: 4,
+    },
+    taskDetailMetaValue: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: theme.textPrimary,
+      marginBottom: 4,
+    },
+    taskDetailCountdownText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: theme.isDark ? '#60A5FA' : '#2563EB',
+    },
+    taskDetailDescBox: {
+      backgroundColor: theme.cardBg,
+      borderWidth: 1,
+      borderColor: theme.borderColor,
+      borderRadius: 10,
+      padding: 12,
+      marginBottom: 6,
+    },
+    taskDetailDescText: {
+      fontSize: 13,
+      lineHeight: 19,
+      color: theme.textSecondary,
+    },
+    presetChipsRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+      marginBottom: 8,
+    },
+    presetChip: {
+      backgroundColor: theme.isDark ? 'rgba(236, 72, 153, 0.2)' : '#FCE7F3',
+      borderWidth: 1,
+      borderColor: '#F472B6',
+      borderRadius: 12,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+    },
+    presetChipText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: theme.isDark ? '#F9A8D4' : '#9D174D',
+    },
+    modalContainer: {
+      flex: 1,
+      padding: 16,
+      backgroundColor: theme.surfaceBg,
+    },
+    modalHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 12,
+    },
+    modalTitle: {
+      fontSize: 20,
+      fontWeight: 'bold',
+      color: theme.textPrimary,
+    },
+    closeText: { color: '#3B82F6', fontSize: 16, fontWeight: '600' },
+    searchInput: {
+      backgroundColor: theme.inputBg,
+      color: theme.textPrimary,
+      borderWidth: 1,
+      borderColor: theme.inputBorderColor,
+      borderRadius: 8,
+      padding: 10,
+      marginBottom: 10,
+    },
+    filterSection: {
+      marginBottom: 12,
+    },
+    filterSectionLabel: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: theme.textSecondary,
+      marginBottom: 6,
+    },
+    filterChipsRow: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    filterChip: {
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 16,
+      borderWidth: 1,
+    },
+    filterChipIncluded: {
+      backgroundColor: theme.isDark ? 'rgba(37, 99, 235, 0.25)' : '#DBEAFE',
+      borderColor: '#2563EB',
+    },
+    filterChipExcluded: {
+      backgroundColor: theme.cardAltBg,
+      borderColor: theme.borderColor,
+    },
+    filterChipText: {
+      fontSize: 11,
+      fontWeight: '600',
+    },
+    filterChipTextIncluded: {
+      color: theme.isDark ? '#93C5FD' : '#1E40AF',
+    },
+    filterChipTextExcluded: {
+      color: theme.textMuted,
+    },
+    centerLoading: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: 24,
+    },
+    loadingSubText: {
+      marginTop: 10,
+      color: theme.textMuted,
+      fontSize: 13,
+      textAlign: 'center',
+    },
+    courseCard: {
+      backgroundColor: theme.cardBg,
+      padding: 12,
+      borderRadius: 8,
+      marginBottom: 12,
+      borderWidth: 1,
+      borderColor: theme.borderColor,
+    },
+    courseHeaderRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+    },
+    courseTitle: {
+      fontSize: 15,
+      fontWeight: 'bold',
+      color: theme.textPrimary,
+    },
+    courseExamSubText: {
+      fontSize: 11,
+      color: theme.isDark ? '#F87171' : '#B91C1C',
+      fontWeight: '600',
+      marginTop: 3,
+    },
+    expandActionText: {
+      color: theme.isDark ? '#60A5FA' : '#2563EB',
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    groupCategoryContainer: {
+      marginTop: 10,
+      borderRadius: 8,
+      borderLeftWidth: 4,
+      overflow: 'hidden',
+      borderWidth: 1,
+      borderColor: theme.borderColor,
+    },
+    groupCategoryHeader: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+    },
+    groupCategoryTitle: {
+      color: '#fff',
+      fontWeight: '700',
+      fontSize: 12,
+    },
+    groupRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 8,
+      paddingHorizontal: 10,
+      borderTopWidth: 1,
+      borderColor: theme.borderColor,
+    },
+    groupTitle: {
+      fontWeight: '600',
+      fontSize: 13,
+      color: theme.textPrimary,
+    },
+    groupSessions: {
+      fontSize: 12,
+      color: theme.textSecondary,
+      marginVertical: 2,
+    },
+    toggleGroupBtn: {
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 6,
+      marginLeft: 8,
+      minWidth: 74,
+      alignItems: 'center',
+    },
+    addGroupBtn: {
+      backgroundColor: '#2563EB',
+    },
+    removeGroupBtn: {
+      backgroundColor: theme.isDark ? 'rgba(220, 38, 38, 0.2)' : '#FEE2E2',
+      borderWidth: 1.5,
+      borderColor: '#EF4444',
+    },
+    removeBtnText: {
+      color: theme.isDark ? '#FCA5A5' : '#DC2626',
+    },
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: 'rgba(0,0,0,0.55)',
+      justifyContent: 'center',
+      padding: 20,
+    },
+    bottomSheetBackdrop: {
+      flex: 1,
+      backgroundColor: 'rgba(0,0,0,0.55)',
+      justifyContent: 'flex-end',
+    },
+    bottomSheetCard: {
+      backgroundColor: theme.surfaceBg,
+      borderTopWidth: 1,
+      borderColor: theme.borderColor,
+      borderTopLeftRadius: 18,
+      borderTopRightRadius: 18,
+      padding: 18,
+      maxHeight: '80%',
+    },
+    freeTimeSubHeader: {
+      fontSize: 12,
+      color: theme.textSecondary,
+      marginTop: 2,
+    },
+    emptyFreeTimeBox: {
+      paddingVertical: 28,
+      paddingHorizontal: 16,
+      alignItems: 'center',
+    },
+    emptyFreeTimeTitle: {
+      fontSize: 16,
+      fontWeight: '700',
+      color: theme.textPrimary,
+      marginBottom: 6,
+    },
+    emptyFreeTimeSub: {
+      fontSize: 13,
+      color: theme.textSecondary,
+      textAlign: 'center',
+    },
+    spontaneousCard: {
+      backgroundColor: theme.cardBg,
+      borderWidth: 1,
+      borderColor: theme.borderColor,
+      borderLeftWidth: 5,
+      borderRadius: 10,
+      padding: 12,
+      marginBottom: 10,
+    },
+    spontaneousTopRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 4,
+    },
+    spontaneousCourseTitle: {
+      flex: 1,
+      fontSize: 14,
+      fontWeight: '700',
+      color: theme.textPrimary,
+      marginRight: 8,
+    },
+    startsInBadge: {
+      backgroundColor: theme.isDark ? 'rgba(124, 58, 237, 0.25)' : '#EDE9FE',
+      borderWidth: 1,
+      borderColor: '#7C3AED',
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 12,
+    },
+    startsInBadgeText: {
+      color: theme.isDark ? '#C4B5FD' : '#5B21B6',
+      fontSize: 11,
+      fontWeight: '800',
+    },
+    spontaneousTypeText: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: theme.textSecondary,
+      marginBottom: 6,
+    },
+    spontaneousBottomRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+    },
+    spontaneousTimeText: {
+      fontSize: 12,
+      color: theme.textSecondary,
+      fontWeight: '600',
+    },
+    spontaneousRoomText: {
+      fontSize: 12,
+      color: theme.isDark ? '#60A5FA' : '#1D4ED8',
+      fontWeight: '700',
+    },
+    inspectorCard: {
+      backgroundColor: theme.surfaceBg,
+      borderWidth: 1,
+      borderColor: theme.borderColor,
+      borderRadius: 12,
+      padding: 16,
+    },
+    inspectorTitle: {
+      fontSize: 18,
+      fontWeight: 'bold',
+      color: theme.textPrimary,
+      marginBottom: 4,
+    },
+    inspectorMeta: {
+      fontSize: 13,
+      color: theme.textSecondary,
+      marginBottom: 2,
+    },
+    inspectorLocationRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      flexWrap: 'wrap',
+      gap: 8,
+      marginTop: 2,
+      marginBottom: 4,
+    },
+    inspectorLocationText: {
+      flexShrink: 1,
+      marginBottom: 0,
+    },
+    navigateBuildingBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: theme.cardAltBg,
+      borderWidth: 1.5,
+      borderColor: '#2563EB',
+      borderRadius: 999,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+    },
+    navigateBuildingBtnText: {
+      fontSize: 11.5,
+      fontWeight: '700',
+      color: '#2563EB',
+    },
+    aboutBodyText: {
+      fontSize: 13.5,
+      lineHeight: 20,
+      color: theme.textSecondary,
+      marginTop: 6,
+    },
+    moodleModalContainer: {
+      flex: 1,
+      backgroundColor: theme.primaryHeaderBg,
+    },
+    moodleHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      backgroundColor: theme.primaryHeaderBg,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.primaryBorder,
+    },
+    moodleHeaderTitle: {
+      color: theme.onPrimaryText,
+      fontSize: 16,
+      fontWeight: '700',
+    },
+    moodleHeaderSub: {
+      color: theme.onPrimarySubText,
+      fontSize: 11,
+      marginTop: 2,
+    },
+    moodleSyncBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      backgroundColor: '#0284C7',
+      paddingVertical: 8,
+      paddingHorizontal: 12,
+    },
+    moodleSyncBannerText: {
+      color: '#FFFFFF',
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    sectionLabel: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: theme.textPrimary,
+      marginTop: 10,
+      marginBottom: 6,
+    },
+    colorRow: { flexDirection: 'row', gap: 10, marginBottom: 14 },
+    colorSwatch: { width: 30, height: 30, borderRadius: 15 },
+    colorSwatchSelected: {
+      borderWidth: 3,
+      borderColor: theme.textPrimary,
+    },
+    inspectorActions: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      marginTop: 14,
+    },
+    inspectorActionsColumn: {
+      flexDirection: 'column',
+      gap: 8,
+      marginTop: 10,
+    },
+    inspectorOptionBtn: {
+      paddingVertical: 10,
+      paddingHorizontal: 12,
+      borderRadius: 8,
+      alignItems: 'center',
+    },
+    dropdownSelector: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      borderWidth: 1,
+      borderColor: theme.borderColor,
+      borderRadius: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      backgroundColor: theme.cardBg,
+      marginBottom: 6,
+    },
+    dropdownSelectorText: {
+      fontSize: 13,
+      color: theme.textPrimary,
+      fontWeight: '500',
+    },
+    dropdownArrow: {
+      fontSize: 12,
+      color: theme.textMuted,
+    },
+    dropdownList: {
+      borderWidth: 1,
+      borderColor: theme.borderColor,
+      borderRadius: 8,
+      backgroundColor: theme.surfaceBg,
+      maxHeight: 150,
+      marginBottom: 8,
+      overflow: 'hidden',
+    },
+    dropdownOption: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.borderColor,
+    },
+    dropdownOptionSelected: {
+      backgroundColor: theme.isDark ? 'rgba(37, 99, 235, 0.22)' : '#EFF6FF',
+    },
+    dropdownOptionText: {
+      fontSize: 13,
+      color: theme.textPrimary,
+    },
+    dropdownColorDot: {
+      width: 12,
+      height: 12,
+      borderRadius: 6,
+    },
+    daySelectorRow: { flexDirection: 'row', gap: 8, marginBottom: 10 },
+    dayChip: {
+      paddingVertical: 6,
+      paddingHorizontal: 12,
+      borderRadius: 6,
+      backgroundColor: theme.cardAltBg,
+    },
+    autoSectionCard: {
+      backgroundColor: theme.cardBg,
+      borderWidth: 1,
+      borderColor: theme.borderColor,
+      borderRadius: 10,
+      padding: 12,
+      marginBottom: 12,
+    },
+    autoSectionHeaderRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 8,
+    },
+    autoSectionTitle: {
+      fontSize: 15,
+      fontWeight: '700',
+      color: theme.textPrimary,
+      marginBottom: 8,
+    },
+    importLinkText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: theme.isDark ? '#60A5FA' : '#2563EB',
+    },
+    selectedCoursesWrap: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+      marginBottom: 10,
+    },
+    selectedCourseChip: {
+      backgroundColor: theme.isDark ? 'rgba(37, 99, 235, 0.25)' : '#DBEAFE',
+      borderWidth: 1,
+      borderColor: '#3B82F6',
+      borderRadius: 14,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+    },
+    selectedCourseChipText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: theme.isDark ? '#93C5FD' : '#1E40AF',
+    },
+    autoCourseListBox: {
+      borderWidth: 1,
+      borderColor: theme.borderColor,
+      borderRadius: 8,
+      backgroundColor: theme.surfaceBg,
+      overflow: 'hidden',
+    },
+    autoCourseRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.borderColor,
+    },
+    autoCourseRowText: {
+      flex: 1,
+      fontSize: 13,
+      color: theme.textPrimary,
+      marginRight: 8,
+    },
+    autoSelectBadge: {
+      backgroundColor: theme.cardAltBg,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 6,
+    },
+    autoSelectBadgeActive: {
+      backgroundColor: '#2563EB',
+    },
+    autoSelectBadgeText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: theme.textSecondary,
+    },
+    lockedItemRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      backgroundColor: theme.cardAltBg,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 6,
+    },
+    lockedItemText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: theme.textPrimary,
+    },
+    removeLockText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: '#EF4444',
+    },
+    generateBtn: {
+      backgroundColor: '#F59E0B',
+      paddingVertical: 12,
+      borderRadius: 8,
+      alignItems: 'center',
+    },
+    generateBtnText: {
+      color: '#fff',
+      fontSize: 15,
+      fontWeight: '700',
+    },
+    optionResultCard: {
+      backgroundColor: theme.cardBg,
+      borderWidth: 1.5,
+      borderColor: theme.borderColor,
+      borderRadius: 10,
+      padding: 12,
+      marginTop: 10,
+    },
+    optionHeaderRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 8,
+    },
+    optionTitle: {
+      fontSize: 16,
+      fontWeight: '800',
+      color: theme.textPrimary,
+    },
+    optionFitBadge: {
+      backgroundColor: theme.isDark ? 'rgba(37, 99, 235, 0.25)' : '#DBEAFE',
+      color: theme.isDark ? '#93C5FD' : '#1E40AF',
+      fontSize: 12,
+      fontWeight: '700',
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 6,
+    },
+    optionSubHeading: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: theme.isDark ? '#34D399' : '#047857',
+      marginBottom: 4,
+    },
+    optionItemText: {
+      fontSize: 12,
+      color: theme.textSecondary,
+    },
+    includedCourseRow: {
+      paddingVertical: 3,
+    },
+    includedCourseTitle: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: theme.textPrimary,
+    },
+    includedCourseGroups: {
+      fontSize: 12,
+      color: theme.isDark ? '#60A5FA' : '#2563EB',
+      marginLeft: 12,
+    },
+    noOmittedText: {
+      fontSize: 12,
+      color: theme.isDark ? '#34D399' : '#059669',
+      fontStyle: 'italic',
+    },
+    omittedCourseRow: {
+      backgroundColor: theme.isDark ? 'rgba(220, 38, 38, 0.16)' : '#FEF2F2',
+      borderLeftWidth: 3,
+      borderLeftColor: '#EF4444',
+      paddingHorizontal: 8,
+      paddingVertical: 5,
+      borderRadius: 4,
+      marginTop: 4,
+    },
+    omittedCourseTitle: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: theme.isDark ? '#FCA5A5' : '#991B1B',
+    },
+    omittedCourseReason: {
+      fontSize: 11,
+      color: theme.isDark ? '#F87171' : '#B91C1C',
+    },
+    selectOptionBtn: {
+      backgroundColor: '#2563EB',
+      paddingVertical: 10,
+      borderRadius: 8,
+      alignItems: 'center',
+      marginTop: 12,
+    },
+    selectOptionBtnText: {
+      color: '#fff',
+      fontWeight: '700',
+      fontSize: 14,
+    },
+  });
+}

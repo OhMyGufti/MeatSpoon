@@ -1,5 +1,5 @@
 // src/types/schedule.ts
-import type { PaletteMode } from '../utils/colorPalette';
+import type { PaletteMode, ThemeMode } from '../utils/colorPalette';
 
 export type DayOfWeek = 0 | 1 | 2 | 3 | 4; // 0 = Sunday, 4 = Thursday
 
@@ -98,4 +98,6 @@ export interface LocalBackupPayload {
   customPaletteBaseHex?: string;
   customPaletteMode?: PaletteMode;
   customPalette?: string[];
+  primaryColor?: string;
+  themeMode?: ThemeMode;
 }

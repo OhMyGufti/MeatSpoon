@@ -37,6 +37,7 @@ export default function MoodleSync({
   onCloseSettings,
   onTasksSynced,
   onShowToast,
+  isDark = true,
 }: MoodleSyncProps) {
   const [syncing, setSyncing] = useState(false);
   const isMountedRef = useRef(true);
@@ -189,12 +190,36 @@ export default function MoodleSync({
     }
   };
 
+  const rowBorderColor = isDark ? '#1F2536' : '#E2E8F0';
+  const inputBg = isDark ? '#1E2434' : '#FFFFFF';
+  const inputBorder = isDark ? '#2E3548' : '#CBD5E1';
+  const textPrimary = isDark ? '#F9FAFB' : '#111827';
+
   return (
     <>
-      <View style={styles.webInputContainer}>
-        <Text style={styles.webInputLabel}>Moodle iCal Export URL</Text>
+      <View
+        style={[
+          styles.webInputContainer,
+          { borderBottomColor: rowBorderColor },
+        ]}
+      >
+        <Text
+          style={[
+            styles.webInputLabel,
+            { color: isDark ? '#93C5FD' : '#1D4ED8' },
+          ]}
+        >
+          Moodle iCal Export URL
+        </Text>
         <TextInput
-          style={styles.webInput}
+          style={[
+            styles.webInput,
+            {
+              backgroundColor: inputBg,
+              color: textPrimary,
+              borderColor: inputBorder,
+            },
+          ]}
           value={moodleIcalUrl}
           onChangeText={onChangeMoodleIcalUrl}
           placeholder="Paste your Moodle iCal Export URL..."
@@ -216,11 +241,11 @@ export default function MoodleSync({
       </View>
 
       <TouchableOpacity
-        style={styles.optionRow}
+        style={[styles.optionRow, { borderBottomColor: rowBorderColor }]}
         disabled={syncing}
         onPress={handleWebMoodleIcalSync}
       >
-        <Text style={styles.optionText}>
+        <Text style={[styles.optionText, { color: textPrimary }]}>
           {syncing ? '⏳ Syncing Moodle...' : '🎓 Sync Moodle'}
         </Text>
         <Text style={styles.optionChevron}>›</Text>
