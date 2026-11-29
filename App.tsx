@@ -60,6 +60,16 @@ import ClockTimePickerModal, {
   formatDecimalHourToHHMM,
   timeValueToDecimalHour,
 } from './src/components/ClockTimePickerModal';
+import {
+  CALENDAR_SKIN_OPTIONS,
+  CalendarSkin,
+  CalendarSkinChromeOverrides,
+  CalendarSkinPreviewChip,
+  SkinnedCalendarBackground,
+  SkinnedEventCard,
+  getCalendarSkinChromeOverrides,
+  isValidCalendarSkin,
+} from './src/components/CalendarSkins';
 import { useMenuBackHandler } from './src/hooks/useMenuBackHandler';
 import { useCalendarWebPinchGuard } from './src/hooks/useCalendarWebPinchGuard';
 import {
@@ -556,12 +566,20 @@ export default function App() {
     DEFAULT_PRIMARY_COLOR
   );
   const [themeMode, setThemeMode] = useState<ThemeMode>('system');
+  const [calendarSkin, setCalendarSkin] = useState<CalendarSkin>('default');
 
   const appTheme = useMemo(
     () => resolveAppTheme(primaryColor, themeMode, systemColorScheme),
     [primaryColor, themeMode, systemColorScheme]
   );
-  const styles = useMemo(() => createAppStyles(appTheme), [appTheme]);
+  const skinChrome = useMemo(
+    () => getCalendarSkinChromeOverrides(calendarSkin, appTheme),
+    [calendarSkin, appTheme]
+  );
+  const styles = useMemo(
+    () => createAppStyles(appTheme, skinChrome),
+    [appTheme, skinChrome]
+  );
 
   // Firebase Auth & Cloud Sync State
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -1253,6 +1271,9 @@ export default function App() {
           if (isValidThemeMode(parsed.themeMode)) {
             setThemeMode(parsed.themeMode);
           }
+          if (isValidCalendarSkin(parsed.calendarSkin)) {
+            setCalendarSkin(parsed.calendarSkin);
+          }
         }
       } catch (err) {
         console.warn('Failed to load schedule state from AsyncStorage:', err);
@@ -1296,6 +1317,7 @@ export default function App() {
     primaryColor,
     themeMode,
     groupTasksByCourse,
+    calendarSkin,
     ...overrides,
   });
 
@@ -1340,6 +1362,7 @@ export default function App() {
     primaryColor,
     themeMode,
     groupTasksByCourse,
+    calendarSkin,
   ]);
 
   // Refresh Android Home Screen Widgets on app launch/resume
@@ -2302,6 +2325,11 @@ export default function App() {
     const nextThemeMode: ThemeMode = isValidThemeMode(parsed.themeMode)
       ? parsed.themeMode
       : themeMode;
+    const nextCalendarSkin: CalendarSkin = isValidCalendarSkin(
+      parsed.calendarSkin
+    )
+      ? parsed.calendarSkin
+      : calendarSkin;
 
     // Backwards-compatible restoration of Color/Palette settings
     const hasPaletteFields =
@@ -2407,6 +2435,7 @@ export default function App() {
     setPrimaryColor(nextPrimaryColor);
     setPrimaryColorInput(nextPrimaryColor);
     setThemeMode(nextThemeMode);
+    setCalendarSkin(nextCalendarSkin);
 
     if (nextCustomPaletteEnabled && nextCustomPalette) {
       setCustomColor(
@@ -2440,6 +2469,7 @@ export default function App() {
       primaryColor: nextPrimaryColor,
       themeMode: nextThemeMode,
       groupTasksByCourse: nextGroupTasksByCourse,
+      calendarSkin: nextCalendarSkin,
     });
     await AsyncStorage.setItem(
       ASYNC_STORAGE_KEY,
@@ -2573,6 +2603,7 @@ export default function App() {
     primaryColor,
     themeMode,
     groupTasksByCourse,
+    calendarSkin,
   ]);
 
   const handleGoogleSignIn = async () => {
@@ -3897,6 +3928,45 @@ export default function App() {
                     </Text>
                   </View>
 
+                  {/* Feature: Calendar Skin Selector (Default | Corkboard | Lego | Comics | Notebook | Paper-cuts) */}
+                  <View style={styles.settingsDurationContainer}>
+                    <View style={styles.settingsPaletteHeaderRow}>
+                      <View style={{ flex: 1, marginRight: 8 }}>
+                        <Text style={styles.settingsOptionText}>
+                          🖼️ Calendar Skin
+                        </Text>
+                        <Text style={styles.settingsPaletteSubText}>
+                          Visual board & event card style (preserves your course colors)
+                        </Text>
+                      </View>
+                      {calendarSkin !== 'default' && (
+                        <TouchableOpacity
+                          style={styles.settingsPaletteResetBtn}
+                          onPress={() => setCalendarSkin('default')}
+                        >
+                          <Text style={styles.settingsPaletteResetText}>
+                            Default
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+
+                    <View style={styles.settingsSkinsGrid}>
+                      {CALENDAR_SKIN_OPTIONS.map((opt) => (
+                        <CalendarSkinPreviewChip
+                          key={`cal-skin-${opt.id}`}
+                          option={opt}
+                          isSelected={calendarSkin === opt.id}
+                          isDark={appTheme.isDark}
+                          sampleColor={
+                            activeColorPalette[0] || DEFAULT_COLOR_PALETTE[0]
+                          }
+                          onSelect={() => setCalendarSkin(opt.id)}
+                        />
+                      ))}
+                    </View>
+                  </View>
+
                   {/* Feature 3: "Floating free time" Toggle */}
                   <View style={styles.settingsOptionRow}>
                     <Text
@@ -4485,6 +4555,14 @@ export default function App() {
               scrollEnabled={!isPinching}
             >
               <View style={styles.gridContainer}>
+                {/* Skin Background Overlay Layer (Corkboard, Lego Baseplate, Comics, Lined Notebook, Paper-cuts) */}
+                <SkinnedCalendarBackground
+                  skin={calendarSkin}
+                  appTheme={appTheme}
+                  hoursCount={hours.length}
+                  pixelsPerHour={pixelsPerHour}
+                />
+
                 {/* Left Time Column */}
                 <View style={styles.timeGutter}>
                   {hours.map((h) => (
@@ -4534,7 +4612,7 @@ export default function App() {
                         />
                       ))}
 
-                      {/* Rendered Schedule, Exam & Task Blocks in 4-Line Format */}
+                      {/* Rendered Schedule, Exam & Task Blocks in 4-Line Format via SkinnedEventCard */}
                       {positionedEvents.map((ev) => {
                         const top = (ev.startHour - START_HOUR) * pixelsPerHour;
                         const height = (ev.endHour - ev.startHour) * pixelsPerHour;
@@ -4550,9 +4628,19 @@ export default function App() {
                         const isTask = ev.type === 'Task';
 
                         return (
-                          <TouchableOpacity
+                          <SkinnedEventCard
                             key={ev.id}
-                            activeOpacity={0.85}
+                            skin={calendarSkin}
+                            event={ev}
+                            top={top}
+                            height={height}
+                            widthPct={widthPct}
+                            leftPct={leftPct}
+                            isHighlighted={isHighlighted}
+                            isDimmed={isDimmed}
+                            isExam={isExam}
+                            isTask={isTask}
+                            isDarkTheme={appTheme.isDark}
                             onPress={() => {
                               if (isTask && ev.taskId) {
                                 const foundTask = tasks.find(
@@ -4565,34 +4653,7 @@ export default function App() {
                               }
                               setSelectedEvent(ev);
                             }}
-                            style={[
-                              styles.eventBlock,
-                              {
-                                top,
-                                height: Math.max(height - 2, 22),
-                                width: `${widthPct}%`,
-                                left: `${leftPct}%`,
-                                backgroundColor: ev.color,
-                                opacity: isDimmed ? 0.2 : 1,
-                              },
-                              isExam && styles.examEventBlock,
-                              isTask && styles.taskEventBlock,
-                              isHighlighted && styles.eventBlockHighlighted,
-                            ]}
-                          >
-                            <Text style={styles.eventTitle} numberOfLines={1}>
-                              {ev.title}
-                            </Text>
-                            <Text style={styles.eventLine} numberOfLines={1}>
-                              {ev.type}
-                            </Text>
-                            <Text style={styles.eventLine} numberOfLines={1}>
-                              {ev.lecturer || '—'}
-                            </Text>
-                            <Text style={styles.eventLine} numberOfLines={1}>
-                              {ev.location || '—'}
-                            </Text>
-                          </TouchableOpacity>
+                          />
                         );
                       })}
                     </View>
@@ -7148,13 +7209,16 @@ function formatHour(dec: number): string {
   return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}`;
 }
 
-function createAppStyles(theme: ResolvedAppTheme) {
+function createAppStyles(
+  theme: ResolvedAppTheme,
+  skinChrome: CalendarSkinChromeOverrides
+) {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: theme.primaryHeaderBg },
     contentContainer: {
       flex: 1,
       flexDirection: 'column',
-      backgroundColor: theme.calendarBg,
+      backgroundColor: skinChrome.calendarBg,
     },
     contentContainerLandscape: {
       flexDirection: 'row',
@@ -7728,6 +7792,13 @@ function createAppStyles(theme: ResolvedAppTheme) {
       color: '#FFFFFF',
       fontWeight: '800',
     },
+    settingsSkinsGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'space-between',
+      gap: 8,
+      marginTop: 4,
+    },
     cloudAccountCard: {
       paddingHorizontal: 14,
       paddingVertical: 12,
@@ -8241,9 +8312,9 @@ function createAppStyles(theme: ResolvedAppTheme) {
     },
     dayHeaderRow: {
       flexDirection: 'row',
-      backgroundColor: theme.dayHeaderBg,
-      borderBottomWidth: 1,
-      borderColor: theme.dayHeaderBorder,
+      backgroundColor: skinChrome.dayHeaderBg,
+      borderBottomWidth: skinChrome.gridCellBorderBottomWidth,
+      borderColor: skinChrome.dayHeaderBorder,
     },
     timeGutterHeader: { width: 46 },
     dayHeaderCell: {
@@ -8252,20 +8323,20 @@ function createAppStyles(theme: ResolvedAppTheme) {
       alignItems: 'center',
     },
     dayHeaderCellToday: {
-      backgroundColor: theme.dayHeaderTodayBg,
+      backgroundColor: skinChrome.dayHeaderTodayBg,
     },
     dayHeaderText: {
       fontWeight: '700',
       fontSize: 12,
-      color: theme.dayHeaderText,
+      color: skinChrome.dayHeaderText,
     },
     dayDateSubText: {
       fontSize: 10,
-      color: theme.dayDateSubText,
+      color: skinChrome.dayDateSubText,
       marginTop: 1,
     },
     dayHeaderTextToday: {
-      color: theme.dayHeaderTodayText,
+      color: skinChrome.dayHeaderTodayText,
       fontWeight: '800',
     },
     pinnedDayTasksContainer: {
@@ -8287,22 +8358,25 @@ function createAppStyles(theme: ResolvedAppTheme) {
     },
     gridScroll: { flex: 1 },
     gridContainer: { flexDirection: 'row', position: 'relative' },
-    timeGutter: { width: 46, backgroundColor: theme.timeGutterBg },
+    timeGutter: { width: 46, backgroundColor: skinChrome.timeGutterBg },
     timeCell: {
       justifyContent: 'flex-start',
       alignItems: 'center',
       paddingTop: 2,
-      borderBottomWidth: 1,
-      borderColor: theme.gridLineMajor,
+      borderBottomWidth: skinChrome.gridCellBorderBottomWidth,
+      borderColor: skinChrome.timeCellBorderColor,
     },
-    timeText: { fontSize: 10, color: theme.timeText },
+    timeText: { fontSize: 10, color: skinChrome.timeText, fontWeight: '600' },
     dayColumn: {
       flex: 1,
       position: 'relative',
-      borderLeftWidth: 1,
-      borderColor: theme.gridLineMajor,
+      borderLeftWidth: skinChrome.dayColumnBorderLeftWidth,
+      borderColor: skinChrome.dayColumnBorderColor,
     },
-    gridCell: { borderBottomWidth: 1, borderColor: theme.gridLineMinor },
+    gridCell: {
+      borderBottomWidth: skinChrome.gridCellBorderBottomWidth,
+      borderColor: skinChrome.gridCellBorderColor,
+    },
     currentTimeLineContainer: {
       position: 'absolute',
       left: 0,

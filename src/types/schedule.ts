@@ -101,4 +101,11 @@ export interface LocalBackupPayload {
   primaryColor?: string;
   themeMode?: ThemeMode;
   groupTasksByCourse?: boolean;
+  calendarSkin?:
+    | 'default'
+    | 'corkboard'
+    | 'lego'
+    | 'comics'
+    | 'notebook'
+    | 'papercuts';
 }
