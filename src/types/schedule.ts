@@ -100,4 +100,5 @@ export interface LocalBackupPayload {
   customPalette?: string[];
   primaryColor?: string;
   themeMode?: ThemeMode;
+  groupTasksByCourse?: boolean;
 }

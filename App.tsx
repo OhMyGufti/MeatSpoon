@@ -532,6 +532,13 @@ export default function App() {
   const [dismissedTaskIds, setDismissedTaskIds] = useState<string[]>([]);
   const [myTasksModalVisible, setMyTasksModalVisible] = useState<boolean>(false);
   const [showDoneTasks, setShowDoneTasks] = useState<boolean>(true);
+  const [groupTasksByCourse, setGroupTasksByCourse] = useState<boolean>(false);
+  const [minimizedBundleKeys, setMinimizedBundleKeys] = useState<
+    Record<string, boolean>
+  >({});
+  const [minimizedTaskIds, setMinimizedTaskIds] = useState<
+    Record<string, boolean>
+  >({});
   const [clockPickerTarget, setClockPickerTarget] = useState<
     'start' | 'end' | null
   >(null);
@@ -1182,6 +1189,9 @@ export default function App() {
           if (typeof parsed.myCoursesPinned === 'boolean') {
             setMyCoursesPinned(parsed.myCoursesPinned);
           }
+          if (typeof parsed.groupTasksByCourse === 'boolean') {
+            setGroupTasksByCourse(parsed.groupTasksByCourse);
+          }
           if (Array.isArray(parsed.dismissedTaskIds)) {
             const loadedDismissed = Array.from(
               new Set(
@@ -1285,6 +1295,7 @@ export default function App() {
     customPalette: customPalette || undefined,
     primaryColor,
     themeMode,
+    groupTasksByCourse,
     ...overrides,
   });
 
@@ -1328,6 +1339,7 @@ export default function App() {
     customPalette,
     primaryColor,
     themeMode,
+    groupTasksByCourse,
   ]);
 
   // Refresh Android Home Screen Widgets on app launch/resume
@@ -2267,6 +2279,10 @@ export default function App() {
       typeof parsed.myCoursesPinned === 'boolean'
         ? parsed.myCoursesPinned
         : myCoursesPinned;
+    const nextGroupTasksByCourse =
+      typeof parsed.groupTasksByCourse === 'boolean'
+        ? parsed.groupTasksByCourse
+        : groupTasksByCourse;
     const nextDismissedTaskIds = Array.isArray(parsed.dismissedTaskIds)
       ? Array.from(
           new Set(
@@ -2382,6 +2398,7 @@ export default function App() {
     setWidgetShowTimeAxis(nextWidgetShowTimeAxis);
     setWidgetFitToLength(nextWidgetFitToLength);
     setMyCoursesPinned(nextMyCoursesPinned);
+    setGroupTasksByCourse(nextGroupTasksByCourse);
     setCustomPaletteEnabled(nextCustomPaletteEnabled);
     setCustomPaletteMode(nextCustomPaletteMode);
     setCustomPaletteBaseHex(nextCustomPaletteBaseHex);
@@ -2422,6 +2439,7 @@ export default function App() {
       customPalette: nextCustomPalette || undefined,
       primaryColor: nextPrimaryColor,
       themeMode: nextThemeMode,
+      groupTasksByCourse: nextGroupTasksByCourse,
     });
     await AsyncStorage.setItem(
       ASYNC_STORAGE_KEY,
@@ -2554,6 +2572,7 @@ export default function App() {
     customPalette,
     primaryColor,
     themeMode,
+    groupTasksByCourse,
   ]);
 
   const handleGoogleSignIn = async () => {
@@ -6301,20 +6320,54 @@ export default function App() {
                 </View>
               </View>
 
-              {/* Header Toggle: "Show Done" (default: true / ON) */}
+              {/* Header Controls Bar: "Show Done" & "Group Courses" Toggles */}
               <View style={styles.myTasksShowDoneBar}>
-                <Text style={styles.myTasksShowDoneLabel}>
-                  Show Done ({tasks.length - activeTasks.length})
-                </Text>
-                <Switch
-                  value={showDoneTasks}
-                  onValueChange={setShowDoneTasks}
-                  trackColor={{ false: '#D1D5DB', true: '#10B981' }}
-                  thumbColor="#FFFFFF"
-                />
+                <View style={styles.myTasksToggleControlItem}>
+                  <Text
+                    style={styles.myTasksShowDoneLabel}
+                    numberOfLines={1}
+                  >
+                    Show Done ({tasks.length - activeTasks.length})
+                  </Text>
+                  <Switch
+                    value={showDoneTasks}
+                    onValueChange={setShowDoneTasks}
+                    trackColor={{ false: '#D1D5DB', true: '#10B981' }}
+                    thumbColor="#FFFFFF"
+                  />
+                </View>
+
+                <View style={styles.myTasksToggleDivider} />
+
+                <View style={styles.myTasksToggleControlItem}>
+                  <Text
+                    style={styles.myTasksShowDoneLabel}
+                    numberOfLines={1}
+                  >
+                    Group Courses
+                  </Text>
+                  <Switch
+                    value={groupTasksByCourse}
+                    onValueChange={setGroupTasksByCourse}
+                    trackColor={{ false: '#D1D5DB', true: '#3B82F6' }}
+                    thumbColor="#FFFFFF"
+                  />
+                </View>
               </View>
 
               {(() => {
+                const compareTasksByDeadline = (
+                  a: CourseTask,
+                  b: CourseTask
+                ) => {
+                  const tA = new Date(a.deadlineISO).getTime();
+                  const tB = new Date(b.deadlineISO).getTime();
+                  if (Number.isNaN(tA) && Number.isNaN(tB)) return 0;
+                  if (Number.isNaN(tA)) return 1;
+                  if (Number.isNaN(tB)) return -1;
+                  return tA - tB;
+                };
+
                 const visibleTasks = tasks
                   .filter((tsk) => showDoneTasks || !isTaskMarkedDone(tsk))
                   .sort((a, b) => {
@@ -6324,12 +6377,7 @@ export default function App() {
                     if (doneA !== doneB) {
                       return doneA ? 1 : -1;
                     }
-                    const tA = new Date(a.deadlineISO).getTime();
-                    const tB = new Date(b.deadlineISO).getTime();
-                    if (Number.isNaN(tA) && Number.isNaN(tB)) return 0;
-                    if (Number.isNaN(tA)) return 1;
-                    if (Number.isNaN(tB)) return -1;
-                    return tA - tB;
+                    return compareTasksByDeadline(a, b);
                   });
 
                 if (visibleTasks.length === 0) {
@@ -6347,174 +6395,547 @@ export default function App() {
                   );
                 }
 
+                const nowMs = nowDate.getTime();
+
+                const formatFullDue = (deadlineISO: string): string => {
+                  const d = new Date(deadlineISO);
+                  const ms = d.getTime();
+                  if (Number.isNaN(ms)) return deadlineISO;
+                  const dayLabel = DAYS[d.getDay()] || '';
+                  const dd = String(d.getDate()).padStart(2, '0');
+                  const mm = String(d.getMonth() + 1).padStart(2, '0');
+                  const yyyy = d.getFullYear();
+                  const hh = String(d.getHours()).padStart(2, '0');
+                  const min = String(d.getMinutes()).padStart(2, '0');
+                  return `${dayLabel} ${dd}/${mm}/${yyyy} • ${hh}:${min}`;
+                };
+
+                const formatCompactDue = (deadlineISO: string): string => {
+                  const d = new Date(deadlineISO);
+                  const ms = d.getTime();
+                  if (Number.isNaN(ms)) return deadlineISO;
+                  const dayLabel = DAYS[d.getDay()] || '';
+                  const dd = String(d.getDate()).padStart(2, '0');
+                  const mm = String(d.getMonth() + 1).padStart(2, '0');
+                  const hh = String(d.getHours()).padStart(2, '0');
+                  const min = String(d.getMinutes()).padStart(2, '0');
+                  return `${dayLabel} ${dd}/${mm} • ${hh}:${min}`;
+                };
+
+                const toggleTaskMinimized = (taskId: string) => {
+                  setMinimizedTaskIds((prev) => ({
+                    ...prev,
+                    [taskId]: !prev[taskId],
+                  }));
+                };
+
+                const toggleBundleMinimized = (bundleKey: string) => {
+                  setMinimizedBundleKeys((prev) => ({
+                    ...prev,
+                    [bundleKey]: !prev[bundleKey],
+                  }));
+                };
+
+                const renderTaskCardOrMinimizedRow = (tsk: CourseTask) => {
+                  const isDone = isTaskMarkedDone(tsk);
+                  const deadlineDate = new Date(tsk.deadlineISO);
+                  const deadlineMs = deadlineDate.getTime();
+                  const isOverdue =
+                    !isDone && !Number.isNaN(deadlineMs) && deadlineMs < nowMs;
+                  const countdown = formatTaskCountdown(tsk.deadlineISO, nowMs);
+                  const taskColor = getTaskCourseColor(tsk);
+                  const isMinimized = Boolean(minimizedTaskIds[tsk.id]);
+                  const accentColor = isDone
+                    ? '#9CA3AF'
+                    : isOverdue
+                    ? '#DC2626'
+                    : taskColor;
+
+                  if (isMinimized) {
+                    return (
+                      <TouchableOpacity
+                        key={tsk.id}
+                        activeOpacity={0.78}
+                        onPress={() => toggleTaskMinimized(tsk.id)}
+                        style={[
+                          styles.myTasksItemMinimizedRow,
+                          { borderLeftColor: accentColor },
+                          isOverdue && styles.myTasksItemCardOverdue,
+                          isDone && styles.myTasksItemCardDone,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.myTasksItemMinimizedTitle,
+                            isDone && styles.myTasksItemTitleDone,
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {tsk.title}
+                        </Text>
+                        <View style={styles.myTasksItemMinimizedRight}>
+                          <Text
+                            style={[
+                              styles.myTasksItemMinimizedDue,
+                              isOverdue && {
+                                color: appTheme.isDark ? '#F87171' : '#DC2626',
+                                fontWeight: '800',
+                              },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {formatCompactDue(tsk.deadlineISO)}
+                          </Text>
+                          <Text style={styles.myTasksMinimizedChevron}>▾</Text>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  }
+
+                  const formattedDue = formatFullDue(tsk.deadlineISO);
+
+                  return (
+                    <View
+                      key={tsk.id}
+                      style={[
+                        styles.myTasksItemCard,
+                        { borderLeftColor: accentColor },
+                        isOverdue && styles.myTasksItemCardOverdue,
+                        isDone && styles.myTasksItemCardDone,
+                      ]}
+                    >
+                      <TouchableOpacity
+                        style={{ flex: 1, marginRight: 10 }}
+                        activeOpacity={0.75}
+                        onPress={() => {
+                          setMyTasksModalVisible(false);
+                          setSelectedTask({ ...tsk, color: taskColor });
+                        }}
+                      >
+                        <View style={styles.myTasksItemHeaderRow}>
+                          <View
+                            style={[
+                              styles.myTasksCourseBadge,
+                              { backgroundColor: taskColor },
+                            ]}
+                          >
+                            <Text
+                              style={styles.myTasksCourseBadgeText}
+                              numberOfLines={1}
+                            >
+                              {tsk.courseId
+                                ? `${tsk.courseId} • ${
+                                    tsk.courseTitle ||
+                                    tsk.groupTitle ||
+                                    'Course'
+                                  }`
+                                : tsk.courseTitle ||
+                                  tsk.groupTitle ||
+                                  'General'}
+                            </Text>
+                          </View>
+
+                          {isDone ? (
+                            <View style={styles.myTasksCompletedBadge}>
+                              <Text style={styles.myTasksCompletedBadgeText}>
+                                ✓ COMPLETED
+                              </Text>
+                            </View>
+                          ) : (
+                            isOverdue && (
+                              <View style={styles.myTasksOverdueBadge}>
+                                <Text style={styles.myTasksOverdueBadgeText}>
+                                  ⚠️ OVERDUE
+                                </Text>
+                              </View>
+                            )
+                          )}
+
+                          {tsk.source && (
+                            <Text style={styles.myTasksSourceLabel}>
+                              {tsk.source === 'Moodle'
+                                ? '🎓 Moodle'
+                                : tsk.source === 'Webwork'
+                                ? '💻 Webwork'
+                                : '📝 Manual'}
+                            </Text>
+                          )}
+                        </View>
+
+                        <Text
+                          style={[
+                            styles.myTasksItemTitle,
+                            isDone && styles.myTasksItemTitleDone,
+                          ]}
+                          numberOfLines={2}
+                        >
+                          {tsk.title}
+                        </Text>
+
+                        <Text style={styles.myTasksItemDueText}>
+                          📅 {formattedDue}
+                        </Text>
+
+                        <Text
+                          style={[
+                            styles.myTasksItemCountdown,
+                            !isDone &&
+                              (isOverdue || countdown.isUrgent) &&
+                              styles.myTasksItemCountdownUrgent,
+                            isDone && { color: '#6B7280' },
+                          ]}
+                        >
+                          {isDone
+                            ? '✓ Marked as Done'
+                            : `${isOverdue ? '🚨 ' : '⏳ '}${countdown.text}`}
+                        </Text>
+                      </TouchableOpacity>
+
+                      <View style={styles.myTasksActionButtonsRow}>
+                        {isDone ? (
+                          <TouchableOpacity
+                            activeOpacity={0.8}
+                            style={styles.myTasksUndoneBtn}
+                            onPress={() => handleUndoneTask(tsk)}
+                          >
+                            <Text style={styles.myTasksUndoneBtnText}>
+                              UNDONE
+                            </Text>
+                          </TouchableOpacity>
+                        ) : (
+                          <TouchableOpacity
+                            activeOpacity={0.8}
+                            style={styles.myTasksDoneBtn}
+                            onPress={() => handleCompleteTask(tsk)}
+                          >
+                            <Text style={styles.myTasksDoneBtnText}>
+                              ✓ DONE
+                            </Text>
+                          </TouchableOpacity>
+                        )}
+
+                        <TouchableOpacity
+                          activeOpacity={0.8}
+                          style={styles.myTasksMinimizeBtn}
+                          onPress={() => toggleTaskMinimized(tsk.id)}
+                          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                        >
+                          <Text style={styles.myTasksMinimizeBtnText}>–</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  );
+                };
+
+                if (!groupTasksByCourse) {
+                  return (
+                    <ScrollView
+                      style={{ maxHeight: 420 }}
+                      showsVerticalScrollIndicator={false}
+                    >
+                      {visibleTasks.map((tsk) =>
+                        renderTaskCardOrMinimizedRow(tsk)
+                      )}
+                    </ScrollView>
+                  );
+                }
+
+                // Grouped View ("Group Courses" === true):
+                // 1. Group active (incomplete) tasks by course into visual course bundles.
+                // 2. Sort tasks inside each bundle by earliest due date first.
+                // 3. Sort course bundles by the earliest due date of any active task in that course.
+                // 4. Keep completed ("DONE") tasks at the bottom of the list when "Show Done" is ON.
+                const activeVisibleTasks = visibleTasks.filter(
+                  (t) => !isTaskMarkedDone(t)
+                );
+                const doneVisibleTasks = visibleTasks.filter((t) =>
+                  isTaskMarkedDone(t)
+                );
+
+                type CourseTaskBundle = {
+                  key: string;
+                  courseId?: string;
+                  courseName: string;
+                  label: string;
+                  color: string;
+                  tasks: CourseTask[];
+                  earliestDeadlineMs: number;
+                  earliestTask: CourseTask;
+                  hasOverdue: boolean;
+                };
+
+                const bundleMap = new Map<
+                  string,
+                  {
+                    key: string;
+                    courseId?: string;
+                    courseName: string;
+                    color: string;
+                    tasks: CourseTask[];
+                  }
+                >();
+
+                for (const tsk of activeVisibleTasks) {
+                  const rawCourseId = (tsk.courseId || '').trim();
+                  const normCourseId = rawCourseId
+                    ? rawCourseId.replace(/^0+/, '') || rawCourseId
+                    : '';
+                  const rawTitle = (
+                    tsk.courseTitle ||
+                    tsk.groupTitle ||
+                    ''
+                  ).trim();
+                  const isGenericTitle =
+                    !rawTitle ||
+                    rawTitle.toLowerCase() === 'course' ||
+                    rawTitle.toLowerCase() === 'course tasks' ||
+                    rawTitle.toLowerCase() === 'general';
+
+                  const bundleKey = normCourseId
+                    ? `course:${normCourseId}`
+                    : !isGenericTitle
+                    ? `title:${rawTitle.toLowerCase()}`
+                    : 'general';
+
+                  const taskColor = getTaskCourseColor(tsk);
+
+                  if (!bundleMap.has(bundleKey)) {
+                    const matchedActiveCourse = rawCourseId
+                      ? activeCourseItems.find((item) =>
+                          doesCourseIdMatch(item.courseId, rawCourseId)
+                        )
+                      : !isGenericTitle
+                      ? activeCourseItems.find(
+                          (item) =>
+                            item.relationKey === tsk.relationKey ||
+                            item.title.toLowerCase() === rawTitle.toLowerCase()
+                        )
+                      : undefined;
+
+                    const resolvedCourseId =
+                      matchedActiveCourse?.courseId || rawCourseId || undefined;
+                    const resolvedName =
+                      matchedActiveCourse?.title ||
+                      (!isGenericTitle ? rawTitle : 'General');
+
+                    bundleMap.set(bundleKey, {
+                      key: bundleKey,
+                      courseId: resolvedCourseId,
+                      courseName: resolvedName,
+                      color:
+                        bundleKey === 'general' && isGenericTitle
+                          ? '#6B7280'
+                          : matchedActiveCourse?.color || taskColor,
+                      tasks: [tsk],
+                    });
+                  } else {
+                    bundleMap.get(bundleKey)!.tasks.push(tsk);
+                  }
+                }
+
+                const sortedBundles: CourseTaskBundle[] = Array.from(
+                  bundleMap.values()
+                )
+                  .map((entry) => {
+                    const sortedCourseTasks = [...entry.tasks].sort(
+                      compareTasksByDeadline
+                    );
+                    const earliestTask = sortedCourseTasks[0];
+                    const earliestMs = new Date(
+                      earliestTask.deadlineISO
+                    ).getTime();
+                    const earliestDeadlineMs = Number.isNaN(earliestMs)
+                      ? Number.MAX_SAFE_INTEGER
+                      : earliestMs;
+                    const hasOverdue = sortedCourseTasks.some((t) => {
+                      const ms = new Date(t.deadlineISO).getTime();
+                      return !Number.isNaN(ms) && ms < nowMs;
+                    });
+                    const label = entry.courseId
+                      ? `${entry.courseId} • ${entry.courseName}`
+                      : entry.courseName;
+
+                    return {
+                      key: entry.key,
+                      courseId: entry.courseId,
+                      courseName: entry.courseName,
+                      label,
+                      color: entry.color,
+                      tasks: sortedCourseTasks,
+                      earliestDeadlineMs,
+                      earliestTask,
+                      hasOverdue,
+                    };
+                  })
+                  .sort((a, b) => a.earliestDeadlineMs - b.earliestDeadlineMs);
+
                 return (
                   <ScrollView
                     style={{ maxHeight: 420 }}
                     showsVerticalScrollIndicator={false}
                   >
-                    {visibleTasks.map((tsk) => {
-                      const isDone = isTaskMarkedDone(tsk);
-                      const nowMs = nowDate.getTime();
-                      const deadlineDate = new Date(tsk.deadlineISO);
-                      const deadlineMs = deadlineDate.getTime();
-                      const isOverdue =
-                        !isDone &&
-                        !Number.isNaN(deadlineMs) &&
-                        deadlineMs < nowMs;
-                      const countdown = formatTaskCountdown(
-                        tsk.deadlineISO,
+                    {sortedBundles.map((bundle) => {
+                      const isBundleMinimized = Boolean(
+                        minimizedBundleKeys[bundle.key]
+                      );
+                      const nextDueCompact = formatCompactDue(
+                        bundle.earliestTask.deadlineISO
+                      );
+                      const nextCountdown = formatTaskCountdown(
+                        bundle.earliestTask.deadlineISO,
                         nowMs
                       );
-                      const taskColor = getTaskCourseColor(tsk);
-                      const formattedDue = (() => {
-                        if (Number.isNaN(deadlineMs)) return tsk.deadlineISO;
-                        const dayLabel = DAYS[deadlineDate.getDay()] || '';
-                        const dd = String(deadlineDate.getDate()).padStart(
-                          2,
-                          '0'
+
+                      if (isBundleMinimized) {
+                        return (
+                          <TouchableOpacity
+                            key={bundle.key}
+                            activeOpacity={0.8}
+                            onPress={() => toggleBundleMinimized(bundle.key)}
+                            style={[
+                              styles.myTasksBundleMinimizedRow,
+                              {
+                                borderLeftColor: bundle.hasOverdue
+                                  ? '#DC2626'
+                                  : bundle.color,
+                              },
+                              bundle.hasOverdue &&
+                                styles.myTasksItemCardOverdue,
+                            ]}
+                          >
+                            <View style={styles.myTasksBundleMinimizedLeft}>
+                              <View
+                                style={[
+                                  styles.myTasksBundleColorDot,
+                                  { backgroundColor: bundle.color },
+                                ]}
+                              />
+                              <Text
+                                style={styles.myTasksBundleMinimizedTitle}
+                                numberOfLines={1}
+                              >
+                                {bundle.label}
+                              </Text>
+                            </View>
+
+                            <View style={styles.myTasksBundleMinimizedRight}>
+                              <View style={styles.myTasksBundleCountBadge}>
+                                <Text
+                                  style={styles.myTasksBundleCountBadgeText}
+                                >
+                                  {bundle.tasks.length}{' '}
+                                  {bundle.tasks.length === 1 ? 'task' : 'tasks'}
+                                </Text>
+                              </View>
+                              <Text
+                                style={[
+                                  styles.myTasksBundleMinimizedDue,
+                                  (bundle.hasOverdue ||
+                                    nextCountdown.isUrgent) && {
+                                    color: appTheme.isDark
+                                      ? '#F87171'
+                                      : '#DC2626',
+                                    fontWeight: '800',
+                                  },
+                                ]}
+                                numberOfLines={1}
+                              >
+                                {nextDueCompact}
+                              </Text>
+                              <Text style={styles.myTasksMinimizedChevron}>
+                                ▸
+                              </Text>
+                            </View>
+                          </TouchableOpacity>
                         );
-                        const mm = String(
-                          deadlineDate.getMonth() + 1
-                        ).padStart(2, '0');
-                        const yyyy = deadlineDate.getFullYear();
-                        const hh = String(deadlineDate.getHours()).padStart(
-                          2,
-                          '0'
-                        );
-                        const min = String(deadlineDate.getMinutes()).padStart(
-                          2,
-                          '0'
-                        );
-                        return `${dayLabel} ${dd}/${mm}/${yyyy} • ${hh}:${min}`;
-                      })();
+                      }
 
                       return (
                         <View
-                          key={tsk.id}
+                          key={bundle.key}
                           style={[
-                            styles.myTasksItemCard,
+                            styles.myTasksBundleContainer,
                             {
-                              borderLeftColor: isDone
-                                ? '#9CA3AF'
-                                : isOverdue
+                              borderLeftColor: bundle.hasOverdue
                                 ? '#DC2626'
-                                : taskColor,
+                                : bundle.color,
                             },
-                            isOverdue && styles.myTasksItemCardOverdue,
-                            isDone && styles.myTasksItemCardDone,
                           ]}
                         >
                           <TouchableOpacity
-                            style={{ flex: 1, marginRight: 10 }}
-                            activeOpacity={0.75}
-                            onPress={() => {
-                              setMyTasksModalVisible(false);
-                              setSelectedTask({ ...tsk, color: taskColor });
-                            }}
+                            activeOpacity={0.8}
+                            onPress={() => toggleBundleMinimized(bundle.key)}
+                            style={styles.myTasksBundleHeader}
                           >
-                            <View style={styles.myTasksItemHeaderRow}>
+                            <View style={styles.myTasksBundleHeaderLeft}>
                               <View
                                 style={[
-                                  styles.myTasksCourseBadge,
-                                  { backgroundColor: taskColor },
+                                  styles.myTasksBundleColorDot,
+                                  { backgroundColor: bundle.color },
                                 ]}
-                              >
+                              />
+                              <View style={{ flex: 1 }}>
                                 <Text
-                                  style={styles.myTasksCourseBadgeText}
+                                  style={styles.myTasksBundleHeaderTitle}
                                   numberOfLines={1}
                                 >
-                                  {tsk.courseId
-                                    ? `${tsk.courseId} • ${
-                                        tsk.courseTitle ||
-                                        tsk.groupTitle ||
-                                        'Course'
-                                      }`
-                                    : tsk.courseTitle ||
-                                      tsk.groupTitle ||
-                                      'Course'}
+                                  {bundle.label}
+                                </Text>
+                                <Text
+                                  style={[
+                                    styles.myTasksBundleHeaderSub,
+                                    (bundle.hasOverdue ||
+                                      nextCountdown.isUrgent) && {
+                                      color: appTheme.isDark
+                                        ? '#F87171'
+                                        : '#DC2626',
+                                      fontWeight: '700',
+                                    },
+                                  ]}
+                                  numberOfLines={1}
+                                >
+                                  {bundle.hasOverdue ? '🚨 ' : '⏳ '}Next due:{' '}
+                                  {nextDueCompact} ({nextCountdown.text})
                                 </Text>
                               </View>
-
-                              {isDone ? (
-                                <View style={styles.myTasksCompletedBadge}>
-                                  <Text style={styles.myTasksCompletedBadgeText}>
-                                    ✓ COMPLETED
-                                  </Text>
-                                </View>
-                              ) : (
-                                isOverdue && (
-                                  <View style={styles.myTasksOverdueBadge}>
-                                    <Text style={styles.myTasksOverdueBadgeText}>
-                                      ⚠️ OVERDUE
-                                    </Text>
-                                  </View>
-                                )
-                              )}
-
-                              {tsk.source && (
-                                <Text style={styles.myTasksSourceLabel}>
-                                  {tsk.source === 'Moodle'
-                                    ? '🎓 Moodle'
-                                    : tsk.source === 'Webwork'
-                                    ? '💻 Webwork'
-                                    : '📝 Manual'}
-                                </Text>
-                              )}
                             </View>
 
-                            <Text
-                              style={[
-                                styles.myTasksItemTitle,
-                                isDone && styles.myTasksItemTitleDone,
-                              ]}
-                              numberOfLines={2}
-                            >
-                              {tsk.title}
-                            </Text>
-
-                            <Text style={styles.myTasksItemDueText}>
-                              📅 {formattedDue}
-                            </Text>
-
-                            <Text
-                              style={[
-                                styles.myTasksItemCountdown,
-                                !isDone &&
-                                  (isOverdue || countdown.isUrgent) &&
-                                  styles.myTasksItemCountdownUrgent,
-                                isDone && { color: '#6B7280' },
-                              ]}
-                            >
-                              {isDone
-                                ? '✓ Marked as Done'
-                                : `${isOverdue ? '🚨 ' : '⏳ '}${countdown.text}`}
-                            </Text>
+                            <View style={styles.myTasksBundleHeaderRight}>
+                              <View style={styles.myTasksBundleCountBadge}>
+                                <Text
+                                  style={styles.myTasksBundleCountBadgeText}
+                                >
+                                  {bundle.tasks.length}{' '}
+                                  {bundle.tasks.length === 1 ? 'task' : 'tasks'}
+                                </Text>
+                              </View>
+                              <Text style={styles.myTasksMinimizedChevron}>
+                                ▾
+                              </Text>
+                            </View>
                           </TouchableOpacity>
 
-                          {isDone ? (
-                            <TouchableOpacity
-                              activeOpacity={0.8}
-                              style={styles.myTasksUndoneBtn}
-                              onPress={() => handleUndoneTask(tsk)}
-                            >
-                              <Text style={styles.myTasksUndoneBtnText}>
-                                UNDONE
-                              </Text>
-                            </TouchableOpacity>
-                          ) : (
-                            <TouchableOpacity
-                              activeOpacity={0.8}
-                              style={styles.myTasksDoneBtn}
-                              onPress={() => handleCompleteTask(tsk)}
-                            >
-                              <Text style={styles.myTasksDoneBtnText}>
-                                ✓ DONE
-                              </Text>
-                            </TouchableOpacity>
-                          )}
+                          <View style={styles.myTasksBundleBody}>
+                            {bundle.tasks.map((tsk) =>
+                              renderTaskCardOrMinimizedRow(tsk)
+                            )}
+                          </View>
                         </View>
                       );
                     })}
+
+                    {doneVisibleTasks.length > 0 && (
+                      <View style={styles.myTasksDoneSectionWrap}>
+                        {sortedBundles.length > 0 && (
+                          <Text style={styles.myTasksDoneSectionHeader}>
+                            ✓ Completed Tasks ({doneVisibleTasks.length})
+                          </Text>
+                        )}
+                        {doneVisibleTasks.map((tsk) =>
+                          renderTaskCardOrMinimizedRow(tsk)
+                        )}
+                      </View>
+                    )}
                   </ScrollView>
                 );
               })()}
@@ -6821,14 +7242,195 @@ function createAppStyles(theme: ResolvedAppTheme) {
       borderWidth: 1,
       borderColor: theme.borderColor,
       borderRadius: 10,
-      paddingHorizontal: 12,
-      paddingVertical: 6,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
       marginBottom: 10,
+      gap: 8,
+    },
+    myTasksToggleControlItem: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 6,
+    },
+    myTasksToggleDivider: {
+      width: 1,
+      height: 22,
+      backgroundColor: theme.borderColor,
     },
     myTasksShowDoneLabel: {
       color: theme.textSecondary,
+      fontSize: 12.5,
+      fontWeight: '700',
+      flexShrink: 1,
+    },
+    myTasksActionButtonsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    myTasksMinimizeBtn: {
+      width: 32,
+      height: 36,
+      borderRadius: 9,
+      backgroundColor: theme.cardAltBg,
+      borderWidth: 1,
+      borderColor: theme.borderColor,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    myTasksMinimizeBtnText: {
+      color: theme.textSecondary,
+      fontSize: 16,
+      fontWeight: '900',
+      lineHeight: 18,
+    },
+    myTasksItemMinimizedRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: theme.cardBg,
+      borderWidth: 1,
+      borderColor: theme.borderColor,
+      borderLeftWidth: 5,
+      borderRadius: 9,
+      paddingVertical: 8,
+      paddingHorizontal: 11,
+      marginBottom: 7,
+      gap: 8,
+    },
+    myTasksItemMinimizedTitle: {
+      flex: 1,
+      color: theme.textPrimary,
       fontSize: 13,
       fontWeight: '700',
+    },
+    myTasksItemMinimizedRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    myTasksItemMinimizedDue: {
+      color: theme.textSecondary,
+      fontSize: 11.5,
+      fontWeight: '600',
+    },
+    myTasksMinimizedChevron: {
+      color: theme.textMuted,
+      fontSize: 13,
+      fontWeight: '800',
+    },
+    myTasksBundleContainer: {
+      backgroundColor: theme.cardAltBg,
+      borderWidth: 1,
+      borderColor: theme.borderColor,
+      borderLeftWidth: 5,
+      borderRadius: 12,
+      marginBottom: 12,
+      overflow: 'hidden',
+    },
+    myTasksBundleHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      backgroundColor: theme.cardBg,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.borderColor,
+      gap: 8,
+    },
+    myTasksBundleHeaderLeft: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    myTasksBundleColorDot: {
+      width: 10,
+      height: 10,
+      borderRadius: 5,
+    },
+    myTasksBundleHeaderTitle: {
+      color: theme.textPrimary,
+      fontSize: 13.5,
+      fontWeight: '800',
+    },
+    myTasksBundleHeaderSub: {
+      color: theme.textSecondary,
+      fontSize: 11,
+      fontWeight: '600',
+      marginTop: 1,
+    },
+    myTasksBundleHeaderRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+    },
+    myTasksBundleCountBadge: {
+      backgroundColor: theme.cardAltBg,
+      borderWidth: 1,
+      borderColor: theme.borderColor,
+      borderRadius: 999,
+      paddingHorizontal: 8,
+      paddingVertical: 2.5,
+    },
+    myTasksBundleCountBadgeText: {
+      color: theme.textSecondary,
+      fontSize: 10.5,
+      fontWeight: '800',
+    },
+    myTasksBundleBody: {
+      paddingHorizontal: 8,
+      paddingTop: 8,
+      paddingBottom: 2,
+    },
+    myTasksBundleMinimizedRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: theme.cardBg,
+      borderWidth: 1,
+      borderColor: theme.borderColor,
+      borderLeftWidth: 5,
+      borderRadius: 10,
+      paddingVertical: 9,
+      paddingHorizontal: 12,
+      marginBottom: 8,
+      gap: 8,
+    },
+    myTasksBundleMinimizedLeft: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    myTasksBundleMinimizedTitle: {
+      flex: 1,
+      color: theme.textPrimary,
+      fontSize: 13,
+      fontWeight: '800',
+    },
+    myTasksBundleMinimizedRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    myTasksBundleMinimizedDue: {
+      color: theme.textSecondary,
+      fontSize: 11,
+      fontWeight: '600',
+    },
+    myTasksDoneSectionWrap: {
+      marginTop: 4,
+    },
+    myTasksDoneSectionHeader: {
+      color: theme.textMuted,
+      fontSize: 11.5,
+      fontWeight: '800',
+      marginBottom: 6,
+      marginLeft: 2,
     },
     myTasksItemCard: {
       flexDirection: 'row',
