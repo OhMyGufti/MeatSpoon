@@ -5,6 +5,7 @@ import {
   CourseExam,
   CourseGroupItem,
   DayOfWeek,
+  ScheduleEvent,
 } from '../types/schedule';
 
 export const CHEESEFORK_JS_URL =
@@ -88,16 +89,18 @@ export async function loadCachedCheeseforkCatalog(): Promise<
 }
 
 /**
- * Fetches live Cheesefork course data and updates the local cache.
+ * Fetches live Cheesefork course data (bypassing HTTP cache) and updates the local cache.
  * If the device is offline or the fetch fails, gracefully falls back to the
  * last cached catalog without throwing when cached data is available.
  */
-export async function syncCheeseforkCatalogWithCache(): Promise<{
+export async function syncCheeseforkCatalogWithCache(
+  forceFresh = true
+): Promise<{
   courses: CourseCatalogItem[];
   fromCache: boolean;
 }> {
   try {
-    const liveCourses = await fetchCheeseforkCatalog();
+    const liveCourses = await fetchCheeseforkCatalog(forceFresh);
     await saveCachedCheeseforkCatalog(liveCourses);
     return { courses: liveCourses, fromCache: false };
   } catch (fetchErr) {
@@ -112,12 +115,27 @@ export async function syncCheeseforkCatalogWithCache(): Promise<{
 /**
  * 1. Fetches the Cheesefork JS script directly via HTTP:
  *    https://sap.cheesefork.cf/courses_2026_200.min.js
+ *    Uses a cache-busting query parameter and `cache: 'no-store'` so browser/OS/WebView
+ *    HTTP caches never serve stale course locations or instructors.
  * 2. Extracts the raw JSON payload assigned to the JS variable using Regex / string slicing.
  * 3. Parses the extracted string with JSON.parse().
  * 4. Maps the real Technion courses, schedules, and exam dates (Moed A / Moed B) into CourseCatalogItem[].
  */
-export async function fetchCheeseforkCatalog(): Promise<CourseCatalogItem[]> {
-  const response = await fetch(CHEESEFORK_JS_URL);
+export async function fetchCheeseforkCatalog(
+  forceFresh = true
+): Promise<CourseCatalogItem[]> {
+  const targetUrl = forceFresh
+    ? `${CHEESEFORK_JS_URL}?_cb=${Date.now()}`
+    : CHEESEFORK_JS_URL;
+
+  let response: Response;
+  try {
+    response = await fetch(targetUrl, { cache: 'no-store' });
+  } catch {
+    // Fallback if a platform fetch implementation does not support `{ cache: 'no-store' }`
+    response = await fetch(targetUrl);
+  }
+
   if (!response.ok) {
     throw new Error(
       `Failed to fetch Cheesefork JS file (${response.status} ${response.statusText})`
@@ -137,6 +155,208 @@ export async function fetchCheeseforkCatalog(): Promise<CourseCatalogItem[]> {
   return rawCourses
     .map((raw) => normalizeCourseObject(raw))
     .filter((course) => Boolean(course.courseId));
+}
+
+function normalizeCourseIdForMatch(code?: string): string {
+  if (!code) return '';
+  const trimmed = code.trim();
+  const withoutLeadingZeros = trimmed.replace(/^0+/, '');
+  return withoutLeadingZeros || trimmed;
+}
+
+function extractNormalizedGroupTokens(
+  groupId?: string,
+  rawGroupIds?: string[]
+): { tokens: Set<string>; numbers: number[]; decades: Set<number> } {
+  const tokens = new Set<string>();
+  const numbers: number[] = [];
+  const decades = new Set<number>();
+
+  const addRawToken = (raw: string) => {
+    const cleaned = raw.replace(/[\[\]]/g, '').trim();
+    if (!cleaned) return;
+    tokens.add(cleaned.toLowerCase());
+    const strippedZeros = cleaned.replace(/^0+/, '') || '0';
+    tokens.add(strippedZeros.toLowerCase());
+    if (/^\d+$/.test(cleaned)) {
+      const n = parseInt(cleaned, 10);
+      if (!Number.isNaN(n)) {
+        numbers.push(n);
+        decades.add(Math.floor(n / 10) * 10);
+      }
+    }
+  };
+
+  if (Array.isArray(rawGroupIds)) {
+    for (const id of rawGroupIds) {
+      if (typeof id === 'string') addRawToken(id);
+    }
+  }
+
+  if (typeof groupId === 'string' && groupId.trim()) {
+    const parts = groupId.split(/[,;/|\s]+/);
+    for (const part of parts) {
+      addRawToken(part);
+    }
+  }
+
+  return { tokens, numbers, decades };
+}
+
+/**
+ * Reconciles existing scheduled calendar events in-place against a fresh Cheesefork catalog:
+ * - Updates changed `location`, `lecturer`, and `title` on existing course events in-place.
+ * - Handles merged group IDs (e.g. `[31], [32], [33]`), single group IDs (`31`), and lecture decade IDs (`30`).
+ * - Preserves custom event colors (`ev.color`), event IDs (`ev.id`), and group relation keys (`ev.groupId`).
+ * - Never re-adds events that the user manually removed.
+ */
+export function reconcileScheduledEventsWithCatalog(
+  prevEvents: ScheduleEvent[],
+  freshCatalog: CourseCatalogItem[]
+): { updatedEvents: ScheduleEvent[]; updatedCount: number } {
+  if (
+    !Array.isArray(prevEvents) ||
+    prevEvents.length === 0 ||
+    !Array.isArray(freshCatalog) ||
+    freshCatalog.length === 0
+  ) {
+    return { updatedEvents: prevEvents, updatedCount: 0 };
+  }
+
+  const courseByExactId = new Map<string, CourseCatalogItem>();
+  const courseByNormalizedId = new Map<string, CourseCatalogItem>();
+  for (const c of freshCatalog) {
+    if (!c.courseId) continue;
+    courseByExactId.set(c.courseId.trim(), c);
+    courseByNormalizedId.set(normalizeCourseIdForMatch(c.courseId), c);
+  }
+
+  let updatedCount = 0;
+
+  const updatedEvents = prevEvents.map((ev) => {
+    // Do not touch custom user events or exam blocks
+    if (!ev.courseId || ev.type === 'Custom' || ev.type === 'Exam') {
+      return ev;
+    }
+
+    const course =
+      courseByExactId.get(ev.courseId.trim()) ||
+      courseByNormalizedId.get(normalizeCourseIdForMatch(ev.courseId));
+    if (!course || !Array.isArray(course.groups) || course.groups.length === 0) {
+      return ev;
+    }
+
+    const sameTypeGroups = course.groups.filter((g) => g.type === ev.type);
+    if (sameTypeGroups.length === 0) {
+      return ev;
+    }
+
+    const evGroupInfo = extractNormalizedGroupTokens(ev.groupId);
+    const evLecturerNorm = (ev.lecturer || '').trim().toLowerCase();
+
+    // Find all candidate (group, session) pairs on the same day and time slot
+    type CandidateMatch = {
+      group: CourseGroupItem;
+      session: CourseGroupItem['sessions'][0];
+      score: number;
+    };
+    const slotCandidates: CandidateMatch[] = [];
+
+    for (const grp of sameTypeGroups) {
+      const grpInfo = extractNormalizedGroupTokens(
+        grp.groupId,
+        grp.rawGroupIds
+      );
+
+      let hasExactGroupMatch = false;
+      for (const tok of grpInfo.tokens) {
+        if (evGroupInfo.tokens.has(tok)) {
+          hasExactGroupMatch = true;
+          break;
+        }
+      }
+
+      let hasDecadeMatch = false;
+      if (!hasExactGroupMatch && evGroupInfo.decades.size > 0) {
+        for (const dec of grpInfo.decades) {
+          if (evGroupInfo.decades.has(dec)) {
+            hasDecadeMatch = true;
+            break;
+          }
+        }
+      }
+
+      const grpLecturerNorm = (grp.lecturer || '').trim().toLowerCase();
+      const hasLecturerMatch =
+        Boolean(evLecturerNorm) &&
+        evLecturerNorm !== 'tba' &&
+        Boolean(grpLecturerNorm) &&
+        grpLecturerNorm !== 'tba' &&
+        (grpLecturerNorm === evLecturerNorm ||
+          grpLecturerNorm.includes(evLecturerNorm) ||
+          evLecturerNorm.includes(grpLecturerNorm));
+
+      for (const sess of grp.sessions) {
+        const sameDay = sess.day === ev.day;
+        const sameStart = Math.abs(sess.startHour - ev.startHour) < 0.01;
+        const sameEnd = Math.abs(sess.endHour - ev.endHour) < 0.01;
+
+        if (sameDay && sameStart && sameEnd) {
+          let score = 10;
+          if (hasExactGroupMatch) score += 100;
+          else if (hasDecadeMatch) score += 60;
+          if (hasLecturerMatch) score += 40;
+
+          slotCandidates.push({ group: grp, session: sess, score });
+        }
+      }
+    }
+
+    let chosenMatch: CandidateMatch | null = null;
+
+    if (slotCandidates.length > 0) {
+      slotCandidates.sort((a, b) => b.score - a.score);
+      const best = slotCandidates[0];
+      const allSameLocation = slotCandidates.every(
+        (c) => c.session.location === best.session.location
+      );
+      if (best.score >= 40 || slotCandidates.length === 1 || allSameLocation) {
+        chosenMatch = best;
+      }
+    }
+
+    if (!chosenMatch) {
+      return ev;
+    }
+
+    const nextLocation =
+      chosenMatch.session.location !== undefined
+        ? chosenMatch.session.location
+        : ev.location;
+    const nextLecturer =
+      chosenMatch.group.lecturer && chosenMatch.group.lecturer !== 'TBA'
+        ? chosenMatch.group.lecturer
+        : ev.lecturer;
+    const nextTitle = course.name || ev.title;
+
+    if (
+      nextLocation !== ev.location ||
+      nextLecturer !== ev.lecturer ||
+      nextTitle !== ev.title
+    ) {
+      updatedCount += 1;
+      return {
+        ...ev,
+        title: nextTitle,
+        lecturer: nextLecturer,
+        location: nextLocation,
+      };
+    }
+
+    return ev;
+  });
+
+  return { updatedEvents, updatedCount };
 }
 
 /**

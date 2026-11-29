@@ -44,6 +44,7 @@ import {
   fetchCheeseforkCatalog,
   loadCachedCheeseforkCatalog,
   mergeIdenticalCourseGroups,
+  reconcileScheduledEventsWithCatalog,
   syncCheeseforkCatalogWithCache,
   CHEESEFORK_JS_URL,
 } from './src/services/cheesefork';
@@ -1412,6 +1413,23 @@ export default function App() {
       isMounted = false;
     };
   }, []);
+
+  // Automatically reconcile scheduled events in-place whenever live catalog data arrives or schedule hydrates
+  useEffect(() => {
+    if (isHydratingStorage || catalog.length === 0 || events.length === 0) {
+      return;
+    }
+    const { updatedEvents, updatedCount } = reconcileScheduledEventsWithCatalog(
+      events,
+      catalog
+    );
+    if (updatedCount > 0) {
+      setEvents(updatedEvents);
+      setSelectedEvent((prev) =>
+        prev ? updatedEvents.find((e) => e.id === prev.id) || prev : null
+      );
+    }
+  }, [isHydratingStorage, catalog, events]);
 
   // Also ensure catalog is synced if user opens Courses or Auto-Builder and catalog is still empty
   useEffect(() => {
@@ -2886,12 +2904,38 @@ export default function App() {
   };
 
   // Fetch, parse & cache https://sap.cheesefork.cf/courses_2026_200.min.js with offline fallback
+  // and update existing scheduled events in-place (locations/instructors) without re-adding deleted sessions
   const handleSyncCheesefork = async (silent = false) => {
     try {
       setLoadingLiveCatalog(true);
       const { courses: syncedCourses, fromCache } =
-        await syncCheeseforkCatalogWithCache();
+        await syncCheeseforkCatalogWithCache(true);
       setCatalog(syncedCourses);
+
+      const { updatedEvents, updatedCount } =
+        reconcileScheduledEventsWithCatalog(events, syncedCourses);
+
+      if (updatedCount > 0) {
+        setEvents(updatedEvents);
+        setSelectedEvent((prev) =>
+          prev ? updatedEvents.find((e) => e.id === prev.id) || prev : null
+        );
+
+        const nextPayload = buildLocalBackupPayloadRef.current({
+          events: updatedEvents,
+        });
+        await AsyncStorage.setItem(
+          ASYNC_STORAGE_KEY,
+          JSON.stringify(nextPayload)
+        );
+        if (currentUser) {
+          saveUserScheduleToCloud(currentUser.uid, nextPayload).catch((err) =>
+            console.warn('Cloud sync after Cheesefork reconcile failed:', err)
+          );
+        }
+      }
+      await refreshAllWidgets();
+
       if (!silent) {
         if (fromCache) {
           Alert.alert(
@@ -2899,9 +2943,15 @@ export default function App() {
             `You appear to be offline. Loaded ${syncedCourses.length} cached Technion courses.`
           );
         } else {
+          const updateNote =
+            updatedCount > 0
+              ? `\n\nUpdated room/instructor info on ${updatedCount} scheduled event${
+                  updatedCount === 1 ? '' : 's'
+                }.`
+              : '';
           Alert.alert(
             'Cheesefork Synced',
-            `Loaded ${syncedCourses.length} Technion courses (with exam dates) from live Cheesefork data.`
+            `Loaded ${syncedCourses.length} Technion courses (with exam dates) from live Cheesefork data.${updateNote}`
           );
         }
       }
