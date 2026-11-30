@@ -109,4 +109,5 @@ export interface LocalBackupPayload {
     | 'comics'
     | 'notebook'
     | 'papercuts';
+  appLanguage?: 'en' | 'he';
 }

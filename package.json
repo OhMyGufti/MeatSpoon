@@ -1,6 +1,6 @@
 {
   "name": "meatspoon-app",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "homepage": "https://OhMyGufti.github.io/MeatSpoon",
   "main": "index.ts",
   "scripts": {

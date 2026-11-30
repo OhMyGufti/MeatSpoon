@@ -24,6 +24,15 @@ import {
   isValidThemeMode,
   normalizeHexColor,
 } from '../utils/colorPalette';
+import {
+  CalendarSkin,
+  isValidCalendarSkin,
+} from '../components/CalendarSkins';
+import {
+  AppLanguage,
+  getAppStrings,
+  isValidAppLanguage,
+} from '../utils/i18n';
 
 export interface WidgetPinnedTaskItem {
   id: string;
@@ -64,12 +73,18 @@ export type WidgetTimelineListItem =
 
 export interface AndroidWidgetSnapshot {
   dayHeaderLabel: string;
+  dueCountLabel: string;
+  emptyTitleText: string;
+  emptySubText: string;
   pinnedTodayTasks: WidgetPinnedTaskItem[];
   timelineItems: WidgetTimelineListItem[];
   freeTimeDuration: number;
   hasFreeTimeInWindow: boolean;
   widgetShowTimeAxis: boolean;
   widgetFitToLength: boolean;
+  calendarSkin: CalendarSkin;
+  appLanguage: AppLanguage;
+  isDarkWidget: boolean;
   primaryColor: `#${string}`;
   headerBgColor: `#${string}`;
   headerTextColor: `#${string}`;
@@ -416,6 +431,13 @@ export async function loadAndroidWidgetSnapshot(
   const freeTimeDuration = Math.max(1, Math.min(8, Math.round(rawDuration)));
   const widgetShowTimeAxis = Boolean(parsed.widgetShowTimeAxis);
   const widgetFitToLength = Boolean(parsed.widgetFitToLength);
+  const calendarSkin: CalendarSkin = isValidCalendarSkin(parsed.calendarSkin)
+    ? parsed.calendarSkin
+    : 'default';
+  const appLanguage: AppLanguage = isValidAppLanguage(parsed.appLanguage)
+    ? parsed.appLanguage
+    : 'en';
+  const t = getAppStrings(appLanguage);
 
   const primaryColor = normalizeHexForWidget(
     (typeof parsed.primaryColor === 'string' &&
@@ -444,14 +466,42 @@ export async function loadAndroidWidgetSnapshot(
     getSecondaryContrastTextColor(headerBgColor, '#93C5FD', '#1D4ED8'),
     '#93C5FD'
   );
-  const widgetSurfaceBg: `#${string}` = isDarkWidget ? '#161923' : '#F3F4F6';
-  const widgetEmptyCardBg: `#${string}` = isDarkWidget ? '#1E2230' : '#E5E7EB';
-  const widgetBodyTextColor: `#${string}` = isDarkWidget
+
+  let widgetSurfaceBg: `#${string}` = isDarkWidget ? '#161923' : '#F3F4F6';
+  let widgetEmptyCardBg: `#${string}` = isDarkWidget ? '#1E2230' : '#E5E7EB';
+  let widgetBodyTextColor: `#${string}` = isDarkWidget
     ? '#E5E7EB'
     : '#1F2937';
-  const widgetMutedTextColor: `#${string}` = isDarkWidget
+  let widgetMutedTextColor: `#${string}` = isDarkWidget
     ? '#9CA3AF'
     : '#4B5563';
+
+  if (calendarSkin === 'corkboard') {
+    widgetSurfaceBg = '#B58050';
+    widgetEmptyCardBg = '#9E6B3E';
+    widgetBodyTextColor = '#FFF8F0';
+    widgetMutedTextColor = '#F7E4D0';
+  } else if (calendarSkin === 'lego') {
+    widgetSurfaceBg = isDarkWidget ? '#1A202C' : '#E2E7F0';
+    widgetEmptyCardBg = isDarkWidget ? '#232B3A' : '#CBD5E1';
+    widgetBodyTextColor = isDarkWidget ? '#F8FAFC' : '#1E293B';
+    widgetMutedTextColor = isDarkWidget ? '#94A3B8' : '#475569';
+  } else if (calendarSkin === 'comics') {
+    widgetSurfaceBg = isDarkWidget ? '#181820' : '#FFFDF5';
+    widgetEmptyCardBg = isDarkWidget ? '#22222E' : '#FEF9C3';
+    widgetBodyTextColor = isDarkWidget ? '#FFFFFF' : '#000000';
+    widgetMutedTextColor = isDarkWidget ? '#D1D5DB' : '#1F2937';
+  } else if (calendarSkin === 'notebook') {
+    widgetSurfaceBg = '#FAF8F2';
+    widgetEmptyCardBg = '#F2EFE6';
+    widgetBodyTextColor = '#1A1A24';
+    widgetMutedTextColor = '#5C6B7A';
+  } else if (calendarSkin === 'papercuts') {
+    widgetSurfaceBg = isDarkWidget ? '#1E1F26' : '#EFECE6';
+    widgetEmptyCardBg = isDarkWidget ? '#262830' : '#E4E0D8';
+    widgetBodyTextColor = isDarkWidget ? '#F3F4F6' : '#262421';
+    widgetMutedTextColor = isDarkWidget ? '#9CA3AF' : '#6B665E';
+  }
 
   const palette =
     parsed.customPaletteEnabled &&
@@ -464,7 +514,7 @@ export async function loadAndroidWidgetSnapshot(
   const todayISO = toLocalDateISO(now);
   const dd = String(now.getDate()).padStart(2, '0');
   const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dayHeaderLabel = `${DAY_NAMES[todayDay] || 'Today'} ${dd}/${mm}`;
+  const dayHeaderLabel = `${t.days7[todayDay] || DAY_NAMES[todayDay] || 'Today'} ${dd}/${mm}`;
 
   // 1. Resolve today's active (non-DONE) pinned tasks
   const activeTasks = tasks.filter(
@@ -610,12 +660,21 @@ export async function loadAndroidWidgetSnapshot(
 
   return {
     dayHeaderLabel,
+    dueCountLabel:
+      pinnedTodayTasks.length > 0
+        ? t.widgetDueCount(pinnedTodayTasks.length)
+        : 'MeatSpoon',
+    emptyTitleText: t.widgetNoClassesToday,
+    emptySubText: t.widgetTapToOpen,
     pinnedTodayTasks,
     timelineItems,
     freeTimeDuration,
     hasFreeTimeInWindow,
     widgetShowTimeAxis,
     widgetFitToLength,
+    calendarSkin,
+    appLanguage,
+    isDarkWidget,
     primaryColor,
     headerBgColor,
     headerTextColor,

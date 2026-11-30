@@ -571,6 +571,7 @@ export const SkinnedCalendarBackground: React.FC<SkinnedCalendarBackgroundProps>
 export interface SkinnedEventCardProps {
   skin: CalendarSkin;
   event: ScheduleEvent;
+  typeLabel?: string;
   top: number;
   height: number;
   widthPct: number;
@@ -591,6 +592,7 @@ export interface SkinnedEventCardProps {
 export const SkinnedEventCard: React.FC<SkinnedEventCardProps> = ({
   skin,
   event,
+  typeLabel,
   top,
   height,
   widthPct,
@@ -1124,7 +1126,7 @@ export const SkinnedEventCard: React.FC<SkinnedEventCardProps> = ({
           ]}
           numberOfLines={1}
         >
-          {event.type}
+          {typeLabel || event.type}
         </Text>
         <Text
           style={[

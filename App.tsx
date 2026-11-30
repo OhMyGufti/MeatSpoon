@@ -70,6 +70,11 @@ import {
   getCalendarSkinChromeOverrides,
   isValidCalendarSkin,
 } from './src/components/CalendarSkins';
+import {
+  AppLanguage,
+  getAppStrings,
+  isValidAppLanguage,
+} from './src/utils/i18n';
 import { useMenuBackHandler } from './src/hooks/useMenuBackHandler';
 import { useCalendarWebPinchGuard } from './src/hooks/useCalendarWebPinchGuard';
 import {
@@ -580,6 +585,8 @@ export default function App() {
   );
   const [themeMode, setThemeMode] = useState<ThemeMode>('system');
   const [calendarSkin, setCalendarSkin] = useState<CalendarSkin>('default');
+  const [appLanguage, setAppLanguage] = useState<AppLanguage>('en');
+  const t = useMemo(() => getAppStrings(appLanguage), [appLanguage]);
 
   const appTheme = useMemo(
     () => resolveAppTheme(primaryColor, themeMode, systemColorScheme),
@@ -1305,6 +1312,9 @@ export default function App() {
           if (isValidCalendarSkin(parsed.calendarSkin)) {
             setCalendarSkin(parsed.calendarSkin);
           }
+          if (isValidAppLanguage(parsed.appLanguage)) {
+            setAppLanguage(parsed.appLanguage);
+          }
         }
       } catch (err) {
         console.warn('Failed to load schedule state from AsyncStorage:', err);
@@ -1350,6 +1360,7 @@ export default function App() {
     themeMode,
     groupTasksByCourse,
     calendarSkin,
+    appLanguage,
     ...overrides,
   });
 
@@ -1396,6 +1407,7 @@ export default function App() {
     themeMode,
     groupTasksByCourse,
     calendarSkin,
+    appLanguage,
   ]);
 
   // Refresh Android Home Screen Widgets on app launch/resume
@@ -2025,7 +2037,7 @@ export default function App() {
         Array.from(new Set([...prev, ...idsToAdd]))
       );
     }
-    showToastNotification('Task marked as DONE ✓', 'success');
+    showToastNotification(t.toastTaskMarkedDone, 'success');
   };
 
   const handleUndoneTask = (taskOrId: CourseTask | string) => {
@@ -2039,7 +2051,7 @@ export default function App() {
           normalizeMoodleTaskId(id) !== stableDismissId
       )
     );
-    showToastNotification('Task restored to active ↺', 'success');
+    showToastNotification(t.toastTaskRestoredActive, 'success');
   };
 
   const handleDeleteTask = (taskId: string) => {
@@ -2124,7 +2136,7 @@ export default function App() {
               setSettingsModalVisible(true);
             }}
           >
-            <Text style={styles.floatingToastActionText}>⚙️ הגדרות</Text>
+            <Text style={styles.floatingToastActionText}>{t.toastSettingsAction}</Text>
           </TouchableOpacity>
         )}
       </View>
@@ -2157,6 +2169,7 @@ export default function App() {
     primaryHeaderBg: appTheme.primaryHeaderBg,
     onPrimaryText: appTheme.onPrimaryText,
     onPrimarySubText: appTheme.onPrimarySubText,
+    appLanguage,
     onOpenWebworkLogin: () => {
       if (Platform.OS !== 'web') {
         setWebworkSyncing(false);
@@ -2190,7 +2203,7 @@ export default function App() {
       setWebworkModalVisible(true);
     } else {
       showToastNotification(
-        'פג תוקף החיבור ל-WebWork. יש להתחבר מחדש דרך ההגדרות.',
+        t.webworkExpiredToast,
         'warning'
       );
     }
@@ -2305,16 +2318,16 @@ export default function App() {
       await Clipboard.setStringAsync(jsonText);
 
       showToastNotification(
-        'Backup JSON copied to clipboard! Ready to paste on another device.',
+        t.toastBackupCopied,
         'success'
       );
       Alert.alert(
-        '📤 Schedule Copied to Clipboard',
-        'Your schedule and tasks backup JSON has been copied to the clipboard and is ready to be pasted on another device.'
+        t.alertBackupCopiedTitle,
+        t.alertBackupCopiedBody
       );
     } catch (err: any) {
       Alert.alert(
-        'Export Error',
+        t.alertExportErrorTitle,
         err?.message || 'Failed to copy schedule backup JSON to clipboard.'
       );
     } finally {
@@ -2408,6 +2421,9 @@ export default function App() {
     )
       ? parsed.calendarSkin
       : calendarSkin;
+    const nextAppLanguage: AppLanguage = isValidAppLanguage(parsed.appLanguage)
+      ? parsed.appLanguage
+      : appLanguage;
 
     // Backwards-compatible restoration of Color/Palette settings
     const hasPaletteFields =
@@ -2515,6 +2531,7 @@ export default function App() {
     setPrimaryColorInput(nextPrimaryColor);
     setThemeMode(nextThemeMode);
     setCalendarSkin(nextCalendarSkin);
+    setAppLanguage(nextAppLanguage);
 
     if (nextCustomPaletteEnabled && nextCustomPalette) {
       setCustomColor(
@@ -2550,6 +2567,7 @@ export default function App() {
       themeMode: nextThemeMode,
       groupTasksByCourse: nextGroupTasksByCourse,
       calendarSkin: nextCalendarSkin,
+      appLanguage: nextAppLanguage,
     });
     await AsyncStorage.setItem(
       ASYNC_STORAGE_KEY,
@@ -2685,13 +2703,14 @@ export default function App() {
     themeMode,
     groupTasksByCourse,
     calendarSkin,
+    appLanguage,
   ]);
 
   const handleGoogleSignIn = async () => {
     try {
       setAuthBusy(true);
       await signInWithGoogle();
-      showToastNotification('Signed in with Google!', 'success');
+      showToastNotification(t.toastSignedInGoogle, 'success');
     } catch (err: any) {
       const code = String(err?.code || '');
       const isCancelled =
@@ -2702,7 +2721,7 @@ export default function App() {
         code === '12501';
       if (!isCancelled) {
         console.warn('Google Sign-In error:', err);
-        showToastNotification('Google Sign-In could not complete', 'warning');
+        showToastNotification(t.toastGoogleSignInFailed, 'warning');
       }
     } finally {
       setAuthBusy(false);
@@ -2717,10 +2736,10 @@ export default function App() {
         cloudSyncDebounceRef.current = null;
       }
       await signOutFromGoogle();
-      showToastNotification('Signed out of cloud sync', 'success');
+      showToastNotification(t.toastSignedOutCloud, 'success');
     } catch (err) {
       console.warn('Sign-Out error:', err);
-      showToastNotification('Could not sign out', 'warning');
+      showToastNotification(t.toastSignOutFailed, 'warning');
     } finally {
       setAuthBusy(false);
     }
@@ -2756,11 +2775,11 @@ export default function App() {
       }
 
       setCloudSyncStatus('synced');
-      showToastNotification('Cloud schedule synced!', 'success');
+      showToastNotification(t.toastCloudScheduleSynced, 'success');
     } catch (err) {
       console.warn('Manual cloud sync failed:', err);
       setCloudSyncStatus('offline');
-      showToastNotification('Offline — saved locally on device', 'warning');
+      showToastNotification(t.toastOfflineSavedLocally, 'warning');
     }
   };
 
@@ -2768,8 +2787,8 @@ export default function App() {
     const rawText = importJsonText.trim();
     if (!rawText) {
       Alert.alert(
-        'Invalid Backup Data',
-        'Please paste your exported schedule JSON string before loading.'
+        t.alertInvalidBackupTitle,
+        t.alertPasteBackupPrompt
       );
       return;
     }
@@ -2790,15 +2809,18 @@ export default function App() {
       setImportJsonText('');
       setBackupModalVisible(false);
 
-      showToastNotification('Schedule backup restored!', 'success');
+      showToastNotification(t.toastBackupRestored, 'success');
       Alert.alert(
-        '📥 Backup Loaded Successfully',
-        `Restored ${restoredPayload.events.length} event(s) and ${restoredPayload.tasks.length} task(s) to your schedule.`
+        t.alertBackupLoadedTitle,
+        t.alertBackupLoadedBody(
+          restoredPayload.events.length,
+          restoredPayload.tasks.length
+        )
       );
     } catch {
       Alert.alert(
-        'Invalid Backup Data',
-        'The pasted text is not a valid MeatSpoon backup JSON. Please verify the copied data and try again.'
+        t.alertInvalidBackupTitle,
+        t.alertInvalidBackupBody
       );
     } finally {
       setBackupBusy(false);
@@ -3070,26 +3092,20 @@ export default function App() {
       if (!silent) {
         if (fromCache) {
           Alert.alert(
-            'Loaded Offline Cache',
-            `You appear to be offline. Loaded ${syncedCourses.length} cached Technion courses.`
+            t.alertLoadedOfflineCacheTitle,
+            t.alertLoadedOfflineCacheBody(syncedCourses.length)
           );
         } else {
-          const updateNote =
-            updatedCount > 0
-              ? `\n\nUpdated room/instructor info on ${updatedCount} scheduled event${
-                  updatedCount === 1 ? '' : 's'
-                }.`
-              : '';
           Alert.alert(
-            'Cheesefork Synced',
-            `Loaded ${syncedCourses.length} Technion courses (with exam dates) from live Cheesefork data.${updateNote}`
+            t.alertCheeseforkSyncedTitle,
+            t.alertCheeseforkSyncedBody(syncedCourses.length, updatedCount)
           );
         }
       }
     } catch (err: any) {
       if (!silent) {
         Alert.alert(
-          'Sync Error',
+          t.alertSyncErrorTitle,
           err?.message || 'Could not fetch Cheesefork JS course data.'
         );
       }
@@ -3579,7 +3595,7 @@ export default function App() {
           <StatusBar style={isLightColor(appTheme.primaryColor) ? 'dark' : 'light'} />
           <ActivityIndicator size="large" color="#3B82F6" />
           <Text style={{ color: appTheme.onPrimaryText, marginTop: 12, fontSize: 13 }}>
-            Loading saved schedule...
+            {t.loadingSavedSchedule}
           </Text>
         </SafeAreaView>
       </SafeAreaProvider>
@@ -3632,7 +3648,7 @@ export default function App() {
                   setAutoBuilderModalVisible(true);
                 }}
               >
-                <Text style={styles.spoonMenuItemText}>🪄 Auto</Text>
+                <Text style={styles.spoonMenuItemText}>{t.menuAuto}</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -3642,7 +3658,7 @@ export default function App() {
                   setSearchModalVisible(true);
                 }}
               >
-                <Text style={styles.spoonMenuItemText}>📚 Courses</Text>
+                <Text style={styles.spoonMenuItemText}>{t.menuCourses}</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -3653,7 +3669,7 @@ export default function App() {
                   setCustomModalVisible(true);
                 }}
               >
-                <Text style={styles.spoonMenuItemText}>✏️ Custom</Text>
+                <Text style={styles.spoonMenuItemText}>{t.menuCustom}</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -3663,7 +3679,7 @@ export default function App() {
                   handleOpenTaskModal();
                 }}
               >
-                <Text style={styles.spoonMenuItemText}>📝 Task</Text>
+                <Text style={styles.spoonMenuItemText}>{t.menuTask}</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -3674,7 +3690,7 @@ export default function App() {
                 }}
               >
                 <Text style={styles.spoonMenuItemText}>
-                  📋 My Tasks
+                  {t.menuMyTasks}
                   {activeTasks.length > 0 ? ` (${activeTasks.length})` : ''}
                 </Text>
               </TouchableOpacity>
@@ -3687,7 +3703,7 @@ export default function App() {
                     handleOpenFreeTimeFinder();
                   }}
                 >
-                  <Text style={styles.spoonMenuItemText}>🕒 Free Time</Text>
+                  <Text style={styles.spoonMenuItemText}>{t.menuFreeTime}</Text>
                 </TouchableOpacity>
               )}
 
@@ -3698,7 +3714,7 @@ export default function App() {
                   setSettingsModalVisible(true);
                 }}
               >
-                <Text style={styles.spoonMenuItemText}>⚙️ Settings</Text>
+                <Text style={styles.spoonMenuItemText}>{t.menuSettings}</Text>
               </TouchableOpacity>
             </View>
           </TouchableOpacity>
@@ -3716,9 +3732,9 @@ export default function App() {
               {/* Settings Modal Header */}
               <View style={styles.settingsHeaderRow}>
                 <View>
-                  <Text style={styles.settingsHeaderTitle}>⚙️ Settings</Text>
+                  <Text style={styles.settingsHeaderTitle}>{t.settingsTitle}</Text>
                   <Text style={styles.settingsHeaderSubtitle}>
-                    Sync assignments, manage schedule backups & app info
+                    {t.settingsSubtitle}
                   </Text>
                 </View>
                 <TouchableOpacity
@@ -3735,7 +3751,7 @@ export default function App() {
               >
                 {/* SECTION 1: ACCOUNT & CLOUD SYNC */}
                 <Text style={styles.settingsSectionLabel}>
-                  Account & Cloud Sync
+                  {t.sectionAccountCloud}
                 </Text>
                 <View style={styles.settingsGroupBox}>
                   {currentUser ? (
@@ -3754,7 +3770,7 @@ export default function App() {
                             style={styles.cloudAccountEmailText}
                             numberOfLines={1}
                           >
-                            {currentUser.email || 'Signed in with Google'}
+                            {currentUser.email || t.signedInWithGoogle}
                           </Text>
                         </View>
 
@@ -3782,10 +3798,10 @@ export default function App() {
                           />
                           <Text style={styles.cloudStatusBadgeText}>
                             {cloudSyncStatus === 'syncing'
-                              ? 'Syncing...'
+                              ? t.statusSyncing
                               : cloudSyncStatus === 'offline'
-                              ? 'Offline'
-                              : 'Synced'}
+                              ? t.statusOffline
+                              : t.statusSynced}
                           </Text>
                         </View>
                       </View>
@@ -3803,8 +3819,8 @@ export default function App() {
                         >
                           <Text style={styles.cloudSyncNowBtnText}>
                             {cloudSyncStatus === 'syncing'
-                              ? '⏳ Syncing...'
-                              : '🔄 Sync Now'}
+                              ? t.btnSyncing
+                              : t.btnSyncNow}
                           </Text>
                         </TouchableOpacity>
 
@@ -3814,7 +3830,7 @@ export default function App() {
                           onPress={handleGoogleSignOut}
                         >
                           <Text style={styles.cloudSignOutBtnText}>
-                            Sign Out
+                            {t.btnSignOut}
                           </Text>
                         </TouchableOpacity>
                       </View>
@@ -3831,33 +3847,28 @@ export default function App() {
                       >
                         <Text style={styles.cloudGoogleSignInBtnText}>
                           {authBusy
-                            ? '⏳ Signing in...'
-                            : '☁️ Sign in with Google'}
+                            ? t.btnSigningIn
+                            : t.btnSignInWithGoogle}
                         </Text>
                       </TouchableOpacity>
                       <Text style={styles.cloudSignInSubText}>
-                        Automatically back up and sync your schedule, tasks &
-                        palette across devices.
+                        {t.signInSubText}
                       </Text>
                     </View>
                   )}
                 </View>
 
                 {/* SECTION 2: APPEARANCE */}
-                <Text style={styles.settingsSectionLabel}>Appearance</Text>
+                <Text style={styles.settingsSectionLabel}>{t.sectionAppearance}</Text>
                 <View style={styles.settingsGroupBox}>
                   {/* 1. App Theme Mode: Single 3-Way Cycling Button/Switch (Light -> Dark -> System -> Light) */}
                   <View style={styles.settingsOptionRow}>
                     <View style={{ flex: 1, marginRight: 10 }}>
                       <Text style={styles.settingsOptionText}>
-                        🌓 App Theme Mode
+                        {t.appThemeModeLabel}
                       </Text>
                       <Text style={styles.settingsPaletteSubText}>
-                        {themeMode === 'system'
-                          ? `System (${appTheme.isDark ? 'Dark' : 'Light'})`
-                          : themeMode === 'dark'
-                          ? 'Dark surfaces'
-                          : 'Light surfaces'}
+                        {t.themeModeSubText(themeMode, appTheme.isDark)}
                       </Text>
                     </View>
                     <TouchableOpacity
@@ -3878,10 +3889,7 @@ export default function App() {
                           THEME_MODE_OPTIONS.find((o) => o.id === themeMode)
                             ?.icon
                         }{' '}
-                        {
-                          THEME_MODE_OPTIONS.find((o) => o.id === themeMode)
-                            ?.label
-                        }
+                        {t.themeModeButtonLabel(themeMode)}
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -3897,7 +3905,7 @@ export default function App() {
                         style={styles.settingsCompactBtnText}
                         numberOfLines={1}
                       >
-                        🎨 Primary Color
+                        {t.btnPrimaryColor}
                       </Text>
                     </TouchableOpacity>
 
@@ -3910,7 +3918,7 @@ export default function App() {
                         style={styles.settingsCompactBtnText}
                         numberOfLines={1}
                       >
-                        🎨 Custom Palette
+                        {t.btnCustomPalette}
                       </Text>
                     </TouchableOpacity>
 
@@ -3923,15 +3931,16 @@ export default function App() {
                         style={styles.settingsCompactBtnText}
                         numberOfLines={1}
                       >
-                        🖼️ Calendar Skin
+                        {t.btnCalendarSkin}
                       </Text>
                     </TouchableOpacity>
                   </View>
                 </View>
 
                 {/* SECTION 3: INTERFACE */}
-                <Text style={styles.settingsSectionLabel}>Interface</Text>
+                <Text style={styles.settingsSectionLabel}>{t.sectionInterface}</Text>
                 <View style={styles.settingsGroupBox}>
+                  {/* App Language Switcher (EN / HE) */}
                   <View style={styles.settingsOptionRow}>
                     <Text
                       style={[
@@ -3939,7 +3948,45 @@ export default function App() {
                         styles.settingsToggleLabelText,
                       ]}
                     >
-                      Floating Free Time
+                      {t.appLanguageLabel}
+                    </Text>
+                    <View style={styles.settingsLanguageSegmentWrap}>
+                      {(['en', 'he'] as AppLanguage[]).map((langOpt) => {
+                        const isSelected = appLanguage === langOpt;
+                        return (
+                          <TouchableOpacity
+                            key={langOpt}
+                            activeOpacity={0.8}
+                            style={[
+                              styles.settingsLanguageSegmentBtn,
+                              isSelected &&
+                                styles.settingsLanguageSegmentBtnActive,
+                            ]}
+                            onPress={() => setAppLanguage(langOpt)}
+                          >
+                            <Text
+                              style={[
+                                styles.settingsLanguageSegmentText,
+                                isSelected &&
+                                  styles.settingsLanguageSegmentTextActive,
+                              ]}
+                            >
+                              {langOpt.toUpperCase()}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
+
+                  <View style={styles.settingsOptionRow}>
+                    <Text
+                      style={[
+                        styles.settingsOptionText,
+                        styles.settingsToggleLabelText,
+                      ]}
+                    >
+                      {t.floatingFreeTimeLabel}
                     </Text>
                     <Switch
                       value={floatingFreeTime}
@@ -3956,7 +4003,7 @@ export default function App() {
                         styles.settingsToggleLabelText,
                       ]}
                     >
-                      Floating My Tasks
+                      {t.floatingMyTasksLabel}
                     </Text>
                     <Switch
                       value={floatingMyTasks}
@@ -3975,7 +4022,7 @@ export default function App() {
                             styles.settingsToggleLabelText,
                           ]}
                         >
-                          Widget Side Time Axis
+                          {t.widgetSideTimeAxisLabel}
                         </Text>
                         <Switch
                           value={widgetShowTimeAxis}
@@ -3994,7 +4041,7 @@ export default function App() {
                             styles.settingsToggleLabelText,
                           ]}
                         >
-                          Fit Schedule to Widget
+                          {t.fitScheduleToWidgetLabel}
                         </Text>
                         <Switch
                           value={widgetFitToLength}
@@ -4018,10 +4065,10 @@ export default function App() {
                     <View style={styles.settingsDurationHeaderRow}>
                       <View style={{ flex: 1, marginRight: 10 }}>
                         <Text style={styles.settingsOptionText}>
-                          🕒 Free Time Duration
+                          {t.freeTimeDurationLabel}
                         </Text>
                         <Text style={styles.settingsPaletteSubText}>
-                          Lookahead window for Free Time & widget
+                          {t.freeTimeDurationSub}
                         </Text>
                       </View>
                       <TouchableOpacity
@@ -4077,7 +4124,7 @@ export default function App() {
 
                 {/* SECTION 4: ASSIGNMENTS SYNC */}
                 <Text style={styles.settingsSectionLabel}>
-                  Assignments Sync
+                  {t.sectionAssignmentsSync}
                 </Text>
                 <View style={styles.settingsGroupBox}>
                   {/* Two compact buttons side-by-side: Moodle | WebWork */}
@@ -4095,7 +4142,7 @@ export default function App() {
                       style={styles.settingsCompactHalfBtn}
                       onPress={() => setMoodleOptionsModalVisible(true)}
                     >
-                      <Text style={styles.settingsCompactBtnText}>Moodle</Text>
+                      <Text style={styles.settingsCompactBtnText}>{t.btnMoodle}</Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity
@@ -4108,7 +4155,7 @@ export default function App() {
                       onPress={() => {
                         if (Platform.OS === 'web') {
                           showToastNotification(
-                            'אופציה זו זמינה באנדרואיד בלבד',
+                            t.androidOnlyOptionToast,
                             'warning'
                           );
                           return;
@@ -4126,7 +4173,7 @@ export default function App() {
                             styles.settingsDisabledOptionText,
                         ]}
                       >
-                        WebWork
+                        {t.btnWebwork}
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -4139,7 +4186,7 @@ export default function App() {
                         styles.settingsToggleLabelText,
                       ]}
                     >
-                      פתח מסך התחברות אוטומטית כשהחיבור למודל פג
+                      {t.autoOpenMoodleLabel}
                     </Text>
                     <Switch
                       value={autoOpenMoodleLogin}
@@ -4162,7 +4209,7 @@ export default function App() {
                         styles.settingsToggleLabelText,
                       ]}
                     >
-                      פתח מסך התחברות אוטומטית כשהחיבור ל-WebWork פג
+                      {t.autoOpenWebworkLabel}
                     </Text>
                     <Switch
                       value={autoOpenWebworkLogin}
@@ -4174,7 +4221,7 @@ export default function App() {
                 </View>
 
                 {/* SECTION 5: BACKUP & ABOUT */}
-                <Text style={styles.settingsSectionLabel}>Backup & About</Text>
+                <Text style={styles.settingsSectionLabel}>{t.sectionBackupAbout}</Text>
                 <View style={styles.settingsGroupBox}>
                   <View style={styles.settingsCompactRowContainer}>
                     <TouchableOpacity
@@ -4205,7 +4252,7 @@ export default function App() {
                 activeOpacity={0.85}
                 onPress={() => setSettingsModalVisible(false)}
               >
-                <Text style={styles.settingsCloseBtnText}>Close</Text>
+                <Text style={styles.settingsCloseBtnText}>{t.btnClose}</Text>
               </TouchableOpacity>
             </View>
             {settingsModalVisible && renderFloatingToast()}
@@ -4224,11 +4271,10 @@ export default function App() {
               <View style={styles.settingsHeaderRow}>
                 <View style={{ flex: 1, marginRight: 8 }}>
                   <Text style={styles.settingsHeaderTitle}>
-                    🎨 Primary Color
+                    {t.primaryColorModalTitle}
                   </Text>
                   <Text style={styles.settingsHeaderSubtitle}>
-                    Header bar, floating buttons & Android widgets (
-                    {appTheme.primaryColor})
+                    {t.primaryColorModalSub(appTheme.primaryColor)}
                   </Text>
                 </View>
                 <TouchableOpacity
@@ -4269,13 +4315,12 @@ export default function App() {
                       }
                     >
                       <Text style={styles.settingsPaletteApplyBtnText}>
-                        Apply
+                        {t.btnApply}
                       </Text>
                     </TouchableOpacity>
                   </View>
                   <Text style={styles.settingsPaletteTapHint}>
-                    Tap the color circle to open the color picker or enter a HEX
-                    code
+                    {t.colorCircleTapHint}
                   </Text>
 
                   {appTheme.primaryColor !== DEFAULT_PRIMARY_COLOR && (
@@ -4287,7 +4332,7 @@ export default function App() {
                       onPress={handleResetPrimaryColor}
                     >
                       <Text style={styles.settingsPaletteResetText}>
-                        Reset to Default
+                        {t.btnResetToDefault}
                       </Text>
                     </TouchableOpacity>
                   )}
@@ -4299,7 +4344,7 @@ export default function App() {
                 activeOpacity={0.85}
                 onPress={() => setPrimaryColorModalVisible(false)}
               >
-                <Text style={styles.settingsCloseBtnText}>Done</Text>
+                <Text style={styles.settingsCloseBtnText}>{t.btnDone}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -4317,7 +4362,7 @@ export default function App() {
               <View style={styles.settingsHeaderRow}>
                 <View style={{ flex: 1, marginRight: 8 }}>
                   <Text style={styles.settingsHeaderTitle}>
-                    🎨 Custom Palette
+                    {t.customPaletteModalTitle}
                   </Text>
                   <Text style={styles.settingsHeaderSubtitle}>
                     {customPaletteEnabled
@@ -4330,7 +4375,7 @@ export default function App() {
                             (m) => m.id === customPaletteMode
                           )?.formulaDesc
                         })`
-                      : 'Using default 8-color palette'}
+                      : t.usingDefaultPaletteSub}
                   </Text>
                 </View>
                 <View style={styles.settingsPaletteHeaderRight}>
@@ -4339,7 +4384,7 @@ export default function App() {
                       style={styles.settingsPaletteResetBtn}
                       onPress={handleResetCustomPalette}
                     >
-                      <Text style={styles.settingsPaletteResetText}>Reset</Text>
+                      <Text style={styles.settingsPaletteResetText}>{t.btnReset}</Text>
                     </TouchableOpacity>
                   )}
                   <TouchableOpacity
@@ -4430,13 +4475,12 @@ export default function App() {
                       }
                     >
                       <Text style={styles.settingsPaletteApplyBtnText}>
-                        Generate
+                        {t.btnGenerate}
                       </Text>
                     </TouchableOpacity>
                   </View>
                   <Text style={styles.settingsPaletteTapHint}>
-                    Tap the color circle to open the color picker or enter a HEX
-                    code
+                    {t.colorCircleTapHint}
                   </Text>
 
                   {/* Quick Base Color Presets */}
@@ -4464,7 +4508,7 @@ export default function App() {
 
                   {/* Live 8-Color Generated Palette Preview */}
                   <Text style={styles.settingsPalettePreviewTitle}>
-                    Live 8-Color Palette Preview:
+                    {t.livePalettePreviewTitle}
                   </Text>
                   <View style={styles.settingsPalettePreviewRow}>
                     {(() => {
@@ -4512,7 +4556,7 @@ export default function App() {
                 activeOpacity={0.85}
                 onPress={() => setCustomPaletteModalVisible(false)}
               >
-                <Text style={styles.settingsCloseBtnText}>Done</Text>
+                <Text style={styles.settingsCloseBtnText}>{t.btnDone}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -4530,11 +4574,10 @@ export default function App() {
               <View style={styles.settingsHeaderRow}>
                 <View style={{ flex: 1, marginRight: 8 }}>
                   <Text style={styles.settingsHeaderTitle}>
-                    🖼️ Calendar Skin
+                    {t.calendarSkinModalTitle}
                   </Text>
                   <Text style={styles.settingsHeaderSubtitle}>
-                    Visual board & event card style (preserves your course
-                    colors)
+                    {t.calendarSkinModalSub}
                   </Text>
                 </View>
                 <TouchableOpacity
@@ -4549,7 +4592,11 @@ export default function App() {
                 {CALENDAR_SKIN_OPTIONS.map((opt) => (
                   <CalendarSkinPreviewChip
                     key={`cal-skin-${opt.id}`}
-                    option={opt}
+                    option={{
+                      ...opt,
+                      label: t.skinOptionLabel(opt.id),
+                      subtitle: t.skinOptionSubtitle(opt.id),
+                    }}
                     isSelected={calendarSkin === opt.id}
                     isDark={appTheme.isDark}
                     sampleColor={
@@ -4565,7 +4612,7 @@ export default function App() {
                 activeOpacity={0.85}
                 onPress={() => setCalendarSkinModalVisible(false)}
               >
-                <Text style={styles.settingsCloseBtnText}>Done</Text>
+                <Text style={styles.settingsCloseBtnText}>{t.btnDone}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -4582,9 +4629,9 @@ export default function App() {
             <View style={styles.settingsModalCard}>
               <View style={styles.settingsHeaderRow}>
                 <View style={{ flex: 1, marginRight: 8 }}>
-                  <Text style={styles.settingsHeaderTitle}>🎓 Moodle Sync</Text>
+                  <Text style={styles.settingsHeaderTitle}>{t.moodleSyncModalTitle}</Text>
                   <Text style={styles.settingsHeaderSubtitle}>
-                    Connect via direct login, iCal link, or .ics file
+                    {t.moodleSyncModalSub}
                   </Text>
                 </View>
                 <TouchableOpacity
@@ -4602,7 +4649,7 @@ export default function App() {
                 activeOpacity={0.85}
                 onPress={() => setMoodleOptionsModalVisible(false)}
               >
-                <Text style={styles.settingsCloseBtnText}>Close</Text>
+                <Text style={styles.settingsCloseBtnText}>{t.btnClose}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -4620,10 +4667,10 @@ export default function App() {
               <View style={styles.settingsHeaderRow}>
                 <View style={{ flex: 1, marginRight: 8 }}>
                   <Text style={styles.settingsHeaderTitle}>
-                    📥 Legacy Backup
+                    {t.legacyBackupModalTitle}
                   </Text>
                   <Text style={styles.settingsHeaderSubtitle}>
-                    Import or export your schedule & tasks as JSON
+                    {t.legacyBackupModalSub}
                   </Text>
                 </View>
                 <TouchableOpacity
@@ -4646,7 +4693,7 @@ export default function App() {
                   }}
                 >
                   <Text style={styles.settingsOptionText}>
-                    📥 Import Schedule
+                    {t.btnImportSchedule}
                   </Text>
                   <Text style={styles.settingsOptionChevron}>›</Text>
                 </TouchableOpacity>
@@ -4664,7 +4711,7 @@ export default function App() {
                   }}
                 >
                   <Text style={styles.settingsOptionText}>
-                    📤 Export Schedule
+                    {t.btnExportSchedule}
                   </Text>
                   <Text style={styles.settingsOptionChevron}>›</Text>
                 </TouchableOpacity>
@@ -4675,7 +4722,7 @@ export default function App() {
                 activeOpacity={0.85}
                 onPress={() => setLegacyBackupModalVisible(false)}
               >
-                <Text style={styles.settingsCloseBtnText}>Close</Text>
+                <Text style={styles.settingsCloseBtnText}>{t.btnClose}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -4688,12 +4735,12 @@ export default function App() {
               style={styles.weekNavBtn}
               onPress={() => shiftWeek(-1)}
             >
-              <Text style={styles.weekNavBtnText}>◀ Prev</Text>
+              <Text style={styles.weekNavBtnText}>{t.prevWeek}</Text>
             </TouchableOpacity>
 
             <View style={styles.weekRangeCenter}>
               <Text style={styles.weekRangeTitle}>
-                📅 {weekStartLabel} – {weekEndLabel}/{weekYearLabel} (RTL: Sun ➔)
+                📅 {weekStartLabel} – {weekEndLabel}/{weekYearLabel} {t.rtlIndicator}
               </Text>
               <TouchableOpacity
                 style={styles.todayChip}
@@ -4701,7 +4748,7 @@ export default function App() {
                   setCurrentWeekSunday(getStartOfWeekSunday(new Date()))
                 }
               >
-                <Text style={styles.todayChipText}>Today</Text>
+                <Text style={styles.todayChipText}>{t.todayBtn}</Text>
               </TouchableOpacity>
             </View>
 
@@ -4709,7 +4756,7 @@ export default function App() {
               style={styles.weekNavBtn}
               onPress={() => shiftWeek(1)}
             >
-              <Text style={styles.weekNavBtnText}>Next ▶</Text>
+              <Text style={styles.weekNavBtnText}>{t.nextWeek}</Text>
             </TouchableOpacity>
           </View>
 
@@ -4787,7 +4834,7 @@ export default function App() {
             <View style={styles.dayHeaderRow}>
               <View style={styles.timeGutterHeader} />
               {RTL_DAY_INDICES.map((dayIndex) => {
-                const dayName = DAYS[dayIndex];
+                const dayName = t.days5[dayIndex] || DAYS[dayIndex];
                 const colDate = currentWeekDates[dayIndex];
                 const isToday = colDate?.dateISO === todayISO;
                 const hasExamOnDay = currentWeekExamEvents.some(
@@ -4947,6 +4994,7 @@ export default function App() {
                             key={ev.id}
                             skin={calendarSkin}
                             event={ev}
+                            typeLabel={t.formatEventTypeLabel(ev.type)}
                             top={top}
                             height={height}
                             widthPct={widthPct}
@@ -5072,22 +5120,22 @@ export default function App() {
                   </Text>
                 </TouchableOpacity>
                 <Text style={styles.myCoursesTitle}>
-                  My Courses ({activeCourseItems.length}) • Tasks ({activeTasks.length})
+                  {t.myCoursesTitle(activeCourseItems.length, activeTasks.length)}
                 </Text>
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 {activeCourseItems.length > 0 && (
                   <TouchableOpacity onPress={() => handleOpenTaskModal()}>
-                    <Text style={styles.addTaskHeaderLink}>+ מטלה (Task)</Text>
+                    <Text style={styles.addTaskHeaderLink}>{t.addTaskHeaderLink}</Text>
                   </TouchableOpacity>
                 )}
                 {highlightedKey ? (
                   <TouchableOpacity onPress={() => setHighlightedKey(null)}>
-                    <Text style={styles.clearHighlightText}>Clear ✕</Text>
+                    <Text style={styles.clearHighlightText}>{t.clearHighlightText}</Text>
                   </TouchableOpacity>
                 ) : (
                   <Text style={styles.myCoursesHint}>
-                    1-tap: highlight • 2-tap: hide
+                    {t.myCoursesHint}
                   </Text>
                 )}
               </View>
@@ -5095,7 +5143,7 @@ export default function App() {
 
             {activeCourseItems.length === 0 ? (
               <Text style={styles.emptyMyCoursesText}>
-                No active courses or custom events yet. Tap any empty calendar slot or "+ Courses" to begin.
+                {t.emptyMyCoursesText}
               </Text>
             ) : (
               <ScrollView
@@ -5164,8 +5212,7 @@ export default function App() {
                                 courseTasks.length > 0 && { color: '#1D4ED8' },
                               ]}
                             >
-                              {courseTasks.length}{' '}
-                              {courseTasks.length === 1 ? 'task' : 'tasks'}
+                              {t.taskCountBadge(courseTasks.length)}
                             </Text>
                           </View>
                         </View>
@@ -5211,13 +5258,15 @@ export default function App() {
                           style={styles.quickAddTaskIconBtn}
                           onPress={() => handleOpenTaskModal(item.relationKey)}
                         >
-                          <Text style={styles.quickAddTaskIconText}>+מטלה</Text>
+                          <Text style={styles.quickAddTaskIconText}>{t.quickAddTaskIconText}</Text>
                         </TouchableOpacity>
                       </View>
                       <Text style={styles.myCourseSub} numberOfLines={1}>
                         {item.isHidden
-                          ? '👁️ Hidden (Double-tap to show)'
-                          : `${item.typesSummary.join(' • ')} (${item.sessionCount})`}
+                          ? t.hiddenCourseSubText
+                          : `${item.typesSummary
+                              .map((tp) => t.formatEventTypeLabel(tp))
+                              .join(' • ')} (${item.sessionCount})`}
                       </Text>
                       {courseExams.length > 0 && (
                         <Text style={styles.myCourseExamsText} numberOfLines={1}>
@@ -5237,7 +5286,7 @@ export default function App() {
                       {courseTasks.length > 0 && (
                         <View style={styles.courseTasksList}>
                           {courseTasks.map((tsk) => {
-                            const countdown = formatTaskCountdown(
+                            const countdown = t.formatTaskCountdown(
                               tsk.deadlineISO,
                               nowDate.getTime()
                             );
@@ -5305,7 +5354,7 @@ export default function App() {
               edges={['top', 'left', 'right', 'bottom']}
             >
               <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>Add Technion Courses</Text>
+                <Text style={styles.modalTitle}>{t.addTechnionCoursesTitle}</Text>
                 <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
                   <TouchableOpacity
                     style={[styles.btn, { backgroundColor: '#F59E0B' }]}
@@ -5313,18 +5362,18 @@ export default function App() {
                     disabled={loadingLiveCatalog}
                   >
                     <Text style={styles.btnText}>
-                      {loadingLiveCatalog ? 'Syncing...' : 'Sync Cheesefork'}
+                      {loadingLiveCatalog ? t.syncingCheesefork : t.btnSyncCheesefork}
                     </Text>
                   </TouchableOpacity>
                   <TouchableOpacity onPress={() => setSearchModalVisible(false)}>
-                    <Text style={styles.closeText}>Close</Text>
+                    <Text style={styles.closeText}>{t.btnClose}</Text>
                   </TouchableOpacity>
                 </View>
               </View>
 
               <TextInput
                 style={styles.searchInput}
-                placeholder="Search course number or name (e.g. 02340124)..."
+                placeholder={t.searchCoursesPlaceholder}
                 placeholderTextColor={appTheme.textMuted}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
@@ -5333,7 +5382,7 @@ export default function App() {
               {/* Special Groups Search Filter Chips */}
               <View style={styles.filterSection}>
                 <Text style={styles.filterSectionLabel}>
-                  Special Group Filters (Tap to include/exclude):
+                  {t.specialGroupFiltersLabel}
                 </Text>
                 <ScrollView
                   horizontal
@@ -5374,15 +5423,15 @@ export default function App() {
                 <View style={styles.centerLoading}>
                   <ActivityIndicator size="large" color="#3B82F6" />
                   <Text style={styles.loadingSubText}>
-                    Fetching & parsing {CHEESEFORK_JS_URL}...
+                    {t.fetchingCheeseforkSub(CHEESEFORK_JS_URL)}
                   </Text>
                 </View>
               ) : filteredCatalog.length === 0 ? (
                 <View style={styles.centerLoading}>
                   <Text style={styles.loadingSubText}>
                     {catalog.length === 0
-                      ? 'No courses loaded yet. Tap "Sync Cheesefork" to fetch live Technion courses.'
-                      : 'No courses match your search and group filters.'}
+                      ? t.noCoursesLoadedYet
+                      : t.noCoursesMatchSearch}
                   </Text>
                 </View>
               ) : (
@@ -5411,8 +5460,8 @@ export default function App() {
                           </View>
                           <Text style={styles.expandActionText}>
                             {isExpanded
-                              ? 'Hide Groups ▲'
-                              : `Groups (${course.groups.length}) ▼`}
+                              ? t.hideGroupsBtn
+                              : t.showGroupsBtn(course.groups.length)}
                           </Text>
                         </TouchableOpacity>
 
@@ -5421,7 +5470,7 @@ export default function App() {
                         {isExpanded &&
                           (course.groups.length === 0 ? (
                             <Text style={styles.groupSessions}>
-                              No schedule sessions match the active group filters.
+                              {t.noScheduleSessionsMatch}
                             </Text>
                           ) : (
                             GROUP_SECTIONS.map((section) => {
@@ -5474,13 +5523,13 @@ export default function App() {
                                         <View style={{ flex: 1 }}>
                                           {/* Feature 2: Merged identical groups displayed as e.g. "[10], [11], [12]" */}
                                           <Text style={styles.groupTitle}>
-                                            Group {grp.groupId} — {grp.lecturer}
+                                            {t.groupRowTitle(grp.groupId, grp.lecturer)}
                                           </Text>
                                           <Text style={styles.groupSessions}>
                                             {grp.sessions
                                               .map(
                                                 (s) =>
-                                                  `${DAYS[s.day]} ${formatHour(
+                                                  `${t.daysFull[s.day] || DAYS[s.day]} ${formatHour(
                                                     s.startHour
                                                   )}-${formatHour(s.endHour)} (${
                                                     s.location || 'TBA'
@@ -5513,7 +5562,7 @@ export default function App() {
                                               isAdded && styles.removeBtnText,
                                             ]}
                                           >
-                                            {isAdded ? 'REMOVE' : 'ADD'}
+                                            {isAdded ? t.btnRemoveGroup : t.btnAddGroup}
                                           </Text>
                                         </TouchableOpacity>
                                       </View>
@@ -5545,29 +5594,29 @@ export default function App() {
                 <Text style={styles.inspectorTitle}>{selectedEvent.title}</Text>
                 {selectedEvent.courseId && (
                   <Text style={styles.inspectorMeta}>
-                    Course ID: {selectedEvent.courseId}
+                    {t.inspectorCourseId(selectedEvent.courseId)}
                   </Text>
                 )}
                 {selectedEvent.groupId && (
                   <Text style={styles.inspectorMeta}>
-                    Group: {selectedEvent.groupId}
+                    {t.inspectorGroup(selectedEvent.groupId)}
                   </Text>
                 )}
                 <Text style={styles.inspectorMeta}>
-                  {selectedEvent.type} • {DAYS[selectedEvent.day]}{' '}
+                  {t.formatEventTypeLabel(selectedEvent.type)} • {t.daysFull[selectedEvent.day] || DAYS[selectedEvent.day]}{' '}
                   {formatHour(selectedEvent.startHour)} -{' '}
                   {formatHour(selectedEvent.endHour)}
                 </Text>
                 {selectedEvent.lecturer && (
                   <Text style={styles.inspectorMeta}>
-                    {selectedEvent.type === 'Exam' ? 'Exam:' : 'Group / Instructor:'}{' '}
+                    {selectedEvent.type === 'Exam' ? t.inspectorExamLabel : t.inspectorInstructorLabel}{' '}
                     {selectedEvent.lecturer}
                   </Text>
                 )}
                 {selectedEvent.location && (
                   <View style={styles.inspectorLocationRow}>
                     <Text style={[styles.inspectorMeta, styles.inspectorLocationText]}>
-                      {selectedEvent.type === 'Exam' ? 'Date:' : 'Location:'}{' '}
+                      {selectedEvent.type === 'Exam' ? t.inspectorDateLabel : t.inspectorLocationLabel}{' '}
                       {selectedEvent.location}
                     </Text>
                     {selectedEvent.type !== 'Exam' &&
@@ -5602,8 +5651,8 @@ export default function App() {
                               } else {
                                 Linking.openURL(mapsUrl).catch(() =>
                                   Alert.alert(
-                                    'Cannot Open Maps',
-                                    'Unable to open Google Maps for this location.'
+                                    t.cannotOpenMapsTitle,
+                                    t.cannotOpenMapsBody
                                   )
                                 );
                               }
@@ -5620,7 +5669,7 @@ export default function App() {
                                 },
                               ]}
                             >
-                              📍 Navigate
+                              {t.btnNavigateBuilding}
                             </Text>
                           </TouchableOpacity>
                         );
@@ -5631,7 +5680,7 @@ export default function App() {
                 {selectedEvent.type !== 'Exam' && (
                   <>
                     <Text style={styles.sectionLabel}>
-                      Block Color (Syncs to all related events):
+                      {t.inspectorBlockColorLabel}
                     </Text>
                     <View style={styles.colorRow}>
                       {activeColorPalette.map((hex) => (
@@ -5655,7 +5704,7 @@ export default function App() {
                       style={[styles.inspectorOptionBtn, { backgroundColor: '#EF4444' }]}
                       onPress={() => deleteSingleEventInstance(selectedEvent.id)}
                     >
-                      <Text style={styles.btnText}>Remove this specific event</Text>
+                      <Text style={styles.btnText}>{t.btnRemoveSpecificEvent}</Text>
                     </TouchableOpacity>
                   )}
 
@@ -5663,14 +5712,14 @@ export default function App() {
                     style={[styles.inspectorOptionBtn, { backgroundColor: '#991B1B' }]}
                     onPress={() => deleteAllRelatedEvents(selectedEvent)}
                   >
-                    <Text style={styles.btnText}>Remove all related events</Text>
+                    <Text style={styles.btnText}>{t.btnRemoveAllRelatedEvents}</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
                     style={[styles.inspectorOptionBtn, { backgroundColor: '#6B7280' }]}
                     onPress={() => setSelectedEvent(null)}
                   >
-                    <Text style={styles.btnText}>Cancel / Done</Text>
+                    <Text style={styles.btnText}>{t.btnCancelDone}</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -5687,17 +5736,17 @@ export default function App() {
         >
           <View style={styles.modalBackdrop}>
             <View style={styles.inspectorCard}>
-              <Text style={styles.inspectorTitle}>Add Custom Event</Text>
+              <Text style={styles.inspectorTitle}>{t.addCustomEventTitle}</Text>
 
               <TextInput
                 style={styles.searchInput}
-                placeholder="Title (e.g., Office Hours, Self Study, Work)"
+                placeholder={t.customEventTitlePlaceholder}
                 placeholderTextColor={appTheme.textMuted}
                 value={customTitle}
                 onChangeText={setCustomTitle}
               />
 
-              <Text style={styles.sectionLabel}>Group Assignment:</Text>
+              <Text style={styles.sectionLabel}>{t.groupAssignmentLabel}</Text>
               <TouchableOpacity
                 style={styles.dropdownSelector}
                 onPress={() => setGroupDropdownOpen((prev) => !prev)}
@@ -5716,7 +5765,7 @@ export default function App() {
                   <Text style={styles.dropdownSelectorText} numberOfLines={1}>
                     {selectedAssignedGroup
                       ? `${selectedAssignedGroup.courseId ? `${selectedAssignedGroup.courseId} — ` : ''}${selectedAssignedGroup.title}`
-                      : '➕ Create New Group'}
+                      : t.createNewGroupOption}
                   </Text>
                 </View>
                 <Text style={styles.dropdownArrow}>
@@ -5738,7 +5787,7 @@ export default function App() {
                     }}
                   >
                     <Text style={[styles.dropdownOptionText, { fontWeight: '700' }]}>
-                      ➕ Create New Group
+                      {t.createNewGroupOption}
                     </Text>
                   </TouchableOpacity>
 
@@ -5763,7 +5812,7 @@ export default function App() {
                         ]}
                       />
                       <Text style={styles.dropdownOptionText} numberOfLines={1}>
-                        {item.courseId ? `${item.courseId} — ` : 'Custom Group: '}
+                        {item.courseId ? `${item.courseId} — ` : `${t.customGroupPrefix} `}
                         {item.title}
                       </Text>
                     </TouchableOpacity>
@@ -5771,7 +5820,7 @@ export default function App() {
                 </View>
               )}
 
-              <Text style={styles.sectionLabel}>Day of Week:</Text>
+              <Text style={styles.sectionLabel}>{t.dayOfWeekLabel}</Text>
               <View style={styles.daySelectorRow}>
                 {DAYS.map((d, idx) => (
                   <TouchableOpacity
@@ -5789,7 +5838,7 @@ export default function App() {
                         fontWeight: '600',
                       }}
                     >
-                      {d}
+                      {t.days5[idx] || d}
                     </Text>
                   </TouchableOpacity>
                 ))}
@@ -5797,7 +5846,7 @@ export default function App() {
 
               <View style={{ flexDirection: 'row', gap: 10 }}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.sectionLabel}>Start Time:</Text>
+                  <Text style={styles.sectionLabel}>{t.startTimeLabel}</Text>
                   <TouchableOpacity
                     activeOpacity={0.8}
                     style={styles.timePickerTriggerBtn}
@@ -5810,7 +5859,7 @@ export default function App() {
                   </TouchableOpacity>
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.sectionLabel}>End Time:</Text>
+                  <Text style={styles.sectionLabel}>{t.endTimeLabel}</Text>
                   <TouchableOpacity
                     activeOpacity={0.8}
                     style={styles.timePickerTriggerBtn}
@@ -5829,8 +5878,8 @@ export default function App() {
                 isDark={appTheme.isDark}
                 label={
                   clockPickerTarget === 'end'
-                    ? 'Select End Time (24h)'
-                    : 'Select Start Time (24h)'
+                    ? t.selectEndTime24h
+                    : t.selectStartTime24h
                 }
                 initialDecimalHour={
                   clockPickerTarget === 'end'
@@ -5861,7 +5910,7 @@ export default function App() {
 
               {!selectedAssignedGroup && (
                 <>
-                  <Text style={styles.sectionLabel}>New Group Color:</Text>
+                  <Text style={styles.sectionLabel}>{t.newGroupColorLabel}</Text>
                   <View style={styles.colorRow}>
                     {activeColorPalette.map((hex) => (
                       <TouchableOpacity
@@ -5883,13 +5932,13 @@ export default function App() {
                   style={[styles.btn, { backgroundColor: '#10B981' }]}
                   onPress={handleAddCustomEvent}
                 >
-                  <Text style={styles.btnText}>Add to Schedule</Text>
+                  <Text style={styles.btnText}>{t.btnAddToSchedule}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.btn, { backgroundColor: '#6B7280' }]}
                   onPress={() => setCustomModalVisible(false)}
                 >
-                  <Text style={styles.btnText}>Cancel</Text>
+                  <Text style={styles.btnText}>{t.btnCancel}</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -5908,9 +5957,9 @@ export default function App() {
               edges={['top', 'left', 'right', 'bottom']}
             >
               <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>⚡ Auto Schedule Builder</Text>
+                <Text style={styles.modalTitle}>{t.autoBuilderTitle}</Text>
                 <TouchableOpacity onPress={() => setAutoBuilderModalVisible(false)}>
-                  <Text style={styles.closeText}>Close</Text>
+                  <Text style={styles.closeText}>{t.btnClose}</Text>
                 </TouchableOpacity>
               </View>
 
@@ -5918,7 +5967,7 @@ export default function App() {
                 {/* STEP 1: SELECT DESIRED COURSES */}
                 <View style={styles.autoSectionCard}>
                   <Text style={styles.autoSectionTitle}>
-                    1. Select Desired Courses ({desiredCourseIds.length})
+                    {t.autoStep1SelectCourses(desiredCourseIds.length)}
                   </Text>
 
                   {desiredCourseIds.length > 0 && (
@@ -5942,7 +5991,7 @@ export default function App() {
 
                   <TextInput
                     style={styles.searchInput}
-                    placeholder="Search catalog to add desired courses..."
+                    placeholder={t.autoSearchPlaceholder}
                     placeholderTextColor={appTheme.textMuted}
                     value={autoSearchQuery}
                     onChangeText={setAutoSearchQuery}
@@ -5978,7 +6027,7 @@ export default function App() {
                                   isSelected && { color: '#fff' },
                                 ]}
                               >
-                                {isSelected ? '✓ Selected' : '+ Select'}
+                                {isSelected ? t.autoSelectedBadge : t.autoSelectBadge}
                               </Text>
                             </View>
                           </TouchableOpacity>
@@ -5992,11 +6041,11 @@ export default function App() {
                 <View style={styles.autoSectionCard}>
                   <View style={styles.autoSectionHeaderRow}>
                     <Text style={styles.autoSectionTitle}>
-                      2. Mandatory Locked Events ({lockedEvents.length})
+                      {t.autoStep2LockedEvents(lockedEvents.length)}
                     </Text>
                     <TouchableOpacity onPress={handleImportCurrentCustomAsLocked}>
                       <Text style={styles.importLinkText}>
-                        + Lock Current Custom Events
+                        {t.autoLockCurrentCustom}
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -6006,7 +6055,7 @@ export default function App() {
                       {lockedEvents.map((lockEv) => (
                         <View key={lockEv.id} style={styles.lockedItemRow}>
                           <Text style={styles.lockedItemText}>
-                            🔒 {lockEv.title} • {DAYS[lockEv.day]}{' '}
+                            🔒 {lockEv.title} • {t.daysFull[lockEv.day] || DAYS[lockEv.day]}{' '}
                             {formatHour(lockEv.startHour)}-{formatHour(lockEv.endHour)}
                           </Text>
                           <TouchableOpacity
@@ -6017,7 +6066,7 @@ export default function App() {
                               setHasRunAutoBuilder(false);
                             }}
                           >
-                            <Text style={styles.removeLockText}>Remove</Text>
+                            <Text style={styles.removeLockText}>{t.btnRemoveLock}</Text>
                           </TouchableOpacity>
                         </View>
                       ))}
@@ -6027,14 +6076,14 @@ export default function App() {
                   <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
                     <TextInput
                       style={[styles.searchInput, { flex: 1.5, marginBottom: 0 }]}
-                      placeholder="Locked event (e.g. Work)"
+                      placeholder={t.lockedEventPlaceholder}
                       placeholderTextColor={appTheme.textMuted}
                       value={lockTitle}
                       onChangeText={setLockTitle}
                     />
                     <TextInput
                       style={[styles.searchInput, { flex: 0.7, marginBottom: 0 }]}
-                      placeholder="Start"
+                      placeholder={t.lockedStartPlaceholder}
                       placeholderTextColor={appTheme.textMuted}
                       keyboardType="numeric"
                       value={lockStart}
@@ -6042,7 +6091,7 @@ export default function App() {
                     />
                     <TextInput
                       style={[styles.searchInput, { flex: 0.7, marginBottom: 0 }]}
-                      placeholder="End"
+                      placeholder={t.lockedEndPlaceholder}
                       placeholderTextColor={appTheme.textMuted}
                       keyboardType="numeric"
                       value={lockEnd}
@@ -6076,7 +6125,7 @@ export default function App() {
                               fontWeight: '600',
                             }}
                           >
-                            {d}
+                            {t.days5[idx] || d}
                           </Text>
                         </TouchableOpacity>
                       ))}
@@ -6086,7 +6135,7 @@ export default function App() {
                       style={[styles.btn, { backgroundColor: '#374151' }]}
                       onPress={handleAddLockedEvent}
                     >
-                      <Text style={styles.btnText}>+ Lock Slot</Text>
+                      <Text style={styles.btnText}>{t.btnLockSlot}</Text>
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -6097,7 +6146,7 @@ export default function App() {
                   onPress={handleRunAutoBuilder}
                 >
                   <Text style={styles.generateBtnText}>
-                    ⚡ Generate Valid Schedule Combinations
+                    {t.btnGenerateCombinations}
                   </Text>
                 </TouchableOpacity>
 
@@ -6105,33 +6154,34 @@ export default function App() {
                 {hasRunAutoBuilder && (
                   <View style={{ marginTop: 14, marginBottom: 30 }}>
                     <Text style={styles.autoSectionTitle}>
-                      Generated Options ({generatedOptions.length} found)
+                      {t.generatedOptionsTitle(generatedOptions.length)}
                     </Text>
 
                     {generatedOptions.length === 0 ? (
                       <Text style={styles.emptyMyCoursesText}>
-                        No combinations could be generated.
+                        {t.noCombinationsGenerated}
                       </Text>
                     ) : (
                       generatedOptions.map((opt) => (
                         <View key={opt.optionIndex} style={styles.optionResultCard}>
                           <View style={styles.optionHeaderRow}>
                             <Text style={styles.optionTitle}>
-                              Option #{opt.optionIndex}
+                              {t.optionCardTitle(opt.optionIndex)}
                             </Text>
                             <Text style={styles.optionFitBadge}>
-                              {opt.includedCourses.length} /{' '}
-                              {opt.includedCourses.length + opt.omittedCourses.length}{' '}
-                              Courses Fit
+                              {t.coursesFitBadge(
+                                opt.includedCourses.length,
+                                opt.includedCourses.length + opt.omittedCourses.length
+                              )}
                             </Text>
                           </View>
 
                           <Text style={styles.optionSubHeading}>
-                            ✅ Included Courses ({opt.includedCourses.length}):
+                            {t.includedCoursesHeading(opt.includedCourses.length)}
                           </Text>
                           {opt.includedCourses.length === 0 ? (
                             <Text style={styles.optionItemText}>
-                              None of the selected courses could fit without conflicts.
+                              {t.noneCouldFit}
                             </Text>
                           ) : (
                             opt.includedCourses.map((inc) => (
@@ -6142,13 +6192,13 @@ export default function App() {
                                 <Text style={styles.includedCourseGroups}>
                                   {[
                                     inc.lectureGroupId
-                                      ? `Lecture ${inc.lectureGroupId}`
+                                      ? `${t.eventTypeLecture} ${inc.lectureGroupId}`
                                       : null,
                                     inc.tutorialGroupId
-                                      ? `Tutorial ${inc.tutorialGroupId}`
+                                      ? `${t.eventTypeTutorial} ${inc.tutorialGroupId}`
                                       : null,
                                     inc.labGroupId
-                                      ? `Lab ${inc.labGroupId}`
+                                      ? `${t.eventTypeLab} ${inc.labGroupId}`
                                       : null,
                                   ]
                                     .filter(Boolean)
@@ -6164,11 +6214,11 @@ export default function App() {
                               { marginTop: 8, color: '#B91C1C' },
                             ]}
                           >
-                            ⚠️ Omitted Courses ({opt.omittedCourses.length}):
+                            {t.omittedCoursesHeading(opt.omittedCourses.length)}
                           </Text>
                           {opt.omittedCourses.length === 0 ? (
                             <Text style={styles.noOmittedText}>
-                              None — All desired courses fit without overlaps!
+                              {t.noneOmitted}
                             </Text>
                           ) : (
                             opt.omittedCourses.map((om) => (
@@ -6188,7 +6238,7 @@ export default function App() {
                             onPress={() => handleSelectGeneratedSchedule(opt)}
                           >
                             <Text style={styles.selectOptionBtnText}>
-                              Select this Schedule
+                              {t.btnSelectSchedule}
                             </Text>
                           </TouchableOpacity>
                         </View>
@@ -6213,46 +6263,47 @@ export default function App() {
               <View style={styles.modalHeader}>
                 <View>
                   <Text style={styles.modalTitle}>
-                    🕒 יש לי זמן פנוי (Free Time)
+                    {t.freeTimeModalTitle}
                   </Text>
                   {freeTimeCheckedAt && (
                     <Text style={styles.freeTimeSubHeader}>
-                      Tracked courses starting within {freeTimeDuration}{' '}
-                      {freeTimeDuration === 1 ? 'hour' : 'hours'} of{' '}
-                      {DAYS[freeTimeCheckedAt.getDay()] || 'Today'}{' '}
-                      {formatHour(
-                        freeTimeCheckedAt.getHours() +
-                          freeTimeCheckedAt.getMinutes() / 60
+                      {t.freeTimeSubHeader(
+                        freeTimeDuration,
+                        t.daysFull[freeTimeCheckedAt.getDay()] ||
+                          DAYS[freeTimeCheckedAt.getDay()] ||
+                          t.todayBtn,
+                        formatHour(
+                          freeTimeCheckedAt.getHours() +
+                            freeTimeCheckedAt.getMinutes() / 60
+                        )
                       )}
                     </Text>
                   )}
                 </View>
                 <TouchableOpacity onPress={() => setFreeTimeModalVisible(false)}>
-                  <Text style={styles.closeText}>Close</Text>
+                  <Text style={styles.closeText}>{t.btnClose}</Text>
                 </TouchableOpacity>
               </View>
 
               {trackedCourseIds.length === 0 ? (
                 <View style={styles.emptyFreeTimeBox}>
                   <Text style={styles.emptyFreeTimeTitle}>
-                    No Tracked Courses Yet
+                    {t.noTrackedCoursesTitle}
                   </Text>
                   <Text style={styles.emptyFreeTimeSub}>
-                    Add courses to your schedule first so we can find spontaneous
-                    lectures & tutorials starting soon!
+                    {t.noTrackedCoursesSub}
                   </Text>
                 </View>
               ) : spontaneousEvents.length === 0 ? (
                 <View style={styles.emptyFreeTimeBox}>
                   <Text style={styles.emptyFreeTimeTitle}>
-                    No Sessions Starting in the Next {freeTimeDuration}{' '}
-                    {freeTimeDuration === 1 ? 'Hour' : 'Hours'}
+                    {t.noSessionsStartingTitle(freeTimeDuration)}
                   </Text>
                   <Text style={styles.emptyFreeTimeSub}>
-                    None of your {trackedCourseIds.length} tracked course(s) have a
-                    lecture or tutorial starting within the next {freeTimeDuration}{' '}
-                    {freeTimeDuration === 1 ? 'hour' : 'hours'}. Enjoy your
-                    break!
+                    {t.noSessionsStartingSub(
+                      trackedCourseIds.length,
+                      freeTimeDuration
+                    )}
                   </Text>
                 </View>
               ) : (
@@ -6273,14 +6324,18 @@ export default function App() {
                         <View style={styles.startsInBadge}>
                           <Text style={styles.startsInBadgeText}>
                             {item.minutesUntilStart === 0
-                              ? 'Starting Now!'
-                              : `In ${item.minutesUntilStart} min`}
+                              ? t.startingNowBadge
+                              : t.inMinutesBadge(item.minutesUntilStart)}
                           </Text>
                         </View>
                       </View>
 
                       <Text style={styles.spontaneousTypeText}>
-                        {item.type} (Group {item.groupId}) • {item.lecturer}
+                        {t.spontaneousTypeGroupLine(
+                          t.formatEventTypeLabel(item.type),
+                          item.groupId,
+                          item.lecturer
+                        )}
                       </Text>
 
                       <View style={styles.spontaneousBottomRow}>
@@ -6288,7 +6343,7 @@ export default function App() {
                           🕒 {formatHour(item.startHour)} – {formatHour(item.endHour)}
                         </Text>
                         <Text style={styles.spontaneousRoomText}>
-                          📍 Room: {item.location}
+                          {t.roomPrefix} {item.location}
                         </Text>
                       </View>
                     </View>
@@ -6308,17 +6363,17 @@ export default function App() {
         >
           <View style={styles.modalBackdrop}>
             <View style={styles.inspectorCard}>
-              <Text style={styles.inspectorTitle}>📌 Add Course Task (מטלה)</Text>
+              <Text style={styles.inspectorTitle}>{t.addCourseTaskTitle}</Text>
 
               <TextInput
                 style={styles.searchInput}
-                placeholder="Task title (e.g., HW 3, Wet Lab Report, Project Milestone)"
+                placeholder={t.taskTitlePlaceholder}
                 placeholderTextColor={appTheme.textMuted}
                 value={taskTitle}
                 onChangeText={setTaskTitle}
               />
 
-              <Text style={styles.sectionLabel}>Link to Course Group:</Text>
+              <Text style={styles.sectionLabel}>{t.linkToCourseGroupLabel}</Text>
               <TouchableOpacity
                 style={styles.dropdownSelector}
                 onPress={() => setTaskDropdownOpen((prev) => !prev)}
@@ -6348,7 +6403,7 @@ export default function App() {
                             ? `${selectedTaskGroup.courseId} — `
                             : ''
                         }${selectedTaskGroup.title}`
-                      : 'Select a course group'}
+                      : t.selectCourseGroupOption}
                   </Text>
                 </View>
                 <Text style={styles.dropdownArrow}>
@@ -6387,14 +6442,14 @@ export default function App() {
               )}
 
               <Text style={styles.sectionLabel}>
-                Quick Distant Deadline Presets:
+                {t.quickDeadlinePresetsLabel}
               </Text>
               <View style={styles.presetChipsRow}>
                 {[
-                  { label: '+3 Days', days: 3 },
-                  { label: '+1 Week', days: 7 },
-                  { label: '+2 Weeks', days: 14 },
-                  { label: '+1 Month', days: 30 },
+                  { label: t.preset3Days, days: 3 },
+                  { label: t.preset1Week, days: 7 },
+                  { label: t.preset2Weeks, days: 14 },
+                  { label: t.preset1Month, days: 30 },
                 ].map((preset) => (
                   <TouchableOpacity
                     key={preset.label}
@@ -6408,7 +6463,7 @@ export default function App() {
 
               <View style={{ flexDirection: 'row', gap: 10 }}>
                 <View style={{ flex: 1.4 }}>
-                  <Text style={styles.sectionLabel}>Deadline Date (DD/MM/YYYY):</Text>
+                  <Text style={styles.sectionLabel}>{t.deadlineDateLabel}</Text>
                   <TextInput
                     style={styles.searchInput}
                     placeholder="25/12/2026"
@@ -6418,7 +6473,7 @@ export default function App() {
                   />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.sectionLabel}>Time (HH:MM):</Text>
+                  <Text style={styles.sectionLabel}>{t.deadlineTimeLabel}</Text>
                   <TextInput
                     style={styles.searchInput}
                     placeholder="23:59"
@@ -6431,7 +6486,7 @@ export default function App() {
 
               <TextInput
                 style={styles.searchInput}
-                placeholder="Description / notes (optional)"
+                placeholder={t.taskDescriptionPlaceholder}
                 placeholderTextColor={appTheme.textMuted}
                 value={taskDescription}
                 onChangeText={setTaskDescription}
@@ -6439,7 +6494,7 @@ export default function App() {
 
               <TextInput
                 style={styles.searchInput}
-                placeholder="Assignment URL / link (optional)"
+                placeholder={t.taskUrlPlaceholder}
                 placeholderTextColor={appTheme.textMuted}
                 value={taskUrl}
                 onChangeText={setTaskUrl}
@@ -6451,13 +6506,13 @@ export default function App() {
                   style={[styles.btn, { backgroundColor: '#EC4899' }]}
                   onPress={handleAddTask}
                 >
-                  <Text style={styles.btnText}>Save Task (מטלה)</Text>
+                  <Text style={styles.btnText}>{t.btnSaveTask}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.btn, { backgroundColor: '#6B7280' }]}
                   onPress={() => setTaskModalVisible(false)}
                 >
-                  <Text style={styles.btnText}>Cancel</Text>
+                  <Text style={styles.btnText}>{t.btnCancel}</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -6487,21 +6542,21 @@ export default function App() {
                           ? `${selectedTask.courseId} • ${
                               selectedTask.courseTitle ||
                               selectedTask.groupTitle ||
-                              'Course'
+                              t.fallbackCourseLabel
                             }`
                           : selectedTask.courseTitle ||
                             selectedTask.groupTitle ||
-                            'Course'}
+                            t.fallbackCourseLabel}
                       </Text>
                     </View>
                     {selectedTask.source && (
                       <View style={styles.taskDetailSourceChip}>
                         <Text style={styles.taskDetailSourceText}>
                           {selectedTask.source === 'Moodle'
-                            ? '🎓 Moodle'
+                            ? t.sourceMoodle
                             : selectedTask.source === 'Webwork'
-                            ? '💻 Webwork'
-                            : '📝 Manual'}
+                            ? t.sourceWebwork
+                            : t.sourceManual}
                         </Text>
                       </View>
                     )}
@@ -6513,7 +6568,7 @@ export default function App() {
 
                   <View style={styles.taskDetailMetaBox}>
                     <Text style={styles.taskDetailMetaLabel}>
-                      📅 Due Date & Time:
+                      {t.dueDateAndTimeLabel}
                     </Text>
                     <Text style={styles.taskDetailMetaValue}>
                       {(() => {
@@ -6521,19 +6576,19 @@ export default function App() {
                         if (Number.isNaN(d.getTime())) {
                           return selectedTask.deadlineISO;
                         }
-                        const dayLabel = DAYS[d.getDay()] || '';
+                        const dayLabel = t.daysFull[d.getDay()] || DAYS[d.getDay()] || '';
                         const dd = d.getDate().toString().padStart(2, '0');
                         const mm = (d.getMonth() + 1).toString().padStart(2, '0');
                         const yyyy = d.getFullYear();
                         const hh = d.getHours().toString().padStart(2, '0');
                         const min = d.getMinutes().toString().padStart(2, '0');
-                        return `${dayLabel}, ${dd}/${mm}/${yyyy} at ${hh}:${min}`;
+                        return `${dayLabel}, ${dd}/${mm}/${yyyy} ${t.atTimeWord} ${hh}:${min}`;
                       })()}
                     </Text>
                     <Text
                       style={[
                         styles.taskDetailCountdownText,
-                        formatTaskCountdown(
+                        t.formatTaskCountdown(
                           selectedTask.deadlineISO,
                           nowDate.getTime()
                         ).isUrgent && { color: '#DC2626' },
@@ -6541,7 +6596,7 @@ export default function App() {
                     >
                       ⏳{' '}
                       {
-                        formatTaskCountdown(
+                        t.formatTaskCountdown(
                           selectedTask.deadlineISO,
                           nowDate.getTime()
                         ).text
@@ -6552,7 +6607,7 @@ export default function App() {
                   {selectedTask.description ? (
                     <View style={styles.taskDetailDescBox}>
                       <Text style={styles.taskDetailMetaLabel}>
-                        📝 Description:
+                        {t.descriptionLabel}
                       </Text>
                       <ScrollView style={{ maxHeight: 140 }}>
                         <Text style={styles.taskDetailDescText}>
@@ -6572,7 +6627,7 @@ export default function App() {
                         if (selectedTask.url) {
                           Linking.openURL(selectedTask.url).catch(() =>
                             Alert.alert(
-                              'Cannot Open Link',
+                              t.cannotOpenLinkTitle,
                               selectedTask.url || ''
                             )
                           );
@@ -6580,7 +6635,7 @@ export default function App() {
                       }}
                     >
                       <Text style={styles.btnText} numberOfLines={1}>
-                        🔗 Open Assignment Link
+                        {t.btnOpenAssignmentLink}
                       </Text>
                     </TouchableOpacity>
                   ) : null}
@@ -6614,8 +6669,8 @@ export default function App() {
                     >
                       <Text style={styles.btnText}>
                         {isTaskMarkedDone(selectedTask)
-                          ? '↺ UNDONE'
-                          : '✓ DONE'}
+                          ? t.btnTaskUndone
+                          : t.btnTaskDone}
                       </Text>
                     </TouchableOpacity>
                     <TouchableOpacity
@@ -6633,7 +6688,7 @@ export default function App() {
                         handleDeleteTask(idToRemove);
                       }}
                     >
-                      <Text style={styles.btnText}>🗑️ Delete</Text>
+                      <Text style={styles.btnText}>{t.btnTaskDelete}</Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity
@@ -6647,7 +6702,7 @@ export default function App() {
                       ]}
                       onPress={() => setSelectedTask(null)}
                     >
-                      <Text style={styles.btnText}>Close</Text>
+                      <Text style={styles.btnText}>{t.btnClose}</Text>
                     </TouchableOpacity>
                   </View>
                 </>
@@ -6668,14 +6723,13 @@ export default function App() {
               <View style={styles.modalHeader}>
                 <View style={{ flex: 1, marginRight: 8 }}>
                   <Text style={styles.modalTitle}>
-                    📋 My Tasks ({activeTasks.length} active
-                    {tasks.length - activeTasks.length > 0
-                      ? ` • ${tasks.length - activeTasks.length} done`
-                      : ''}
-                    )
+                    {t.myTasksModalTitle(
+                      activeTasks.length,
+                      tasks.length - activeTasks.length
+                    )}
                   </Text>
                   <Text style={styles.freeTimeSubHeader}>
-                    Active tasks sorted by urgency • Completed tasks at bottom
+                    {t.myTasksModalSub}
                   </Text>
                 </View>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -6687,11 +6741,11 @@ export default function App() {
                         handleOpenTaskModal();
                       }}
                     >
-                      <Text style={styles.btnText}>+ Task</Text>
+                      <Text style={styles.btnText}>{t.btnPlusTask}</Text>
                     </TouchableOpacity>
                   )}
                   <TouchableOpacity onPress={() => setMyTasksModalVisible(false)}>
-                    <Text style={styles.closeText}>Close</Text>
+                    <Text style={styles.closeText}>{t.btnClose}</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -6703,7 +6757,7 @@ export default function App() {
                     style={styles.myTasksShowDoneLabel}
                     numberOfLines={1}
                   >
-                    Show Done ({tasks.length - activeTasks.length})
+                    {t.showDoneLabel(tasks.length - activeTasks.length)}
                   </Text>
                   <Switch
                     value={showDoneTasks}
@@ -6720,7 +6774,7 @@ export default function App() {
                     style={styles.myTasksShowDoneLabel}
                     numberOfLines={1}
                   >
-                    Group Courses
+                    {t.groupCoursesLabel}
                   </Text>
                   <Switch
                     value={groupTasksByCourse}
@@ -6760,12 +6814,12 @@ export default function App() {
                   return (
                     <View style={styles.emptyFreeTimeBox}>
                       <Text style={styles.emptyFreeTimeTitle}>
-                        🎉 No Pending Tasks!
+                        {t.noPendingTasksTitle}
                       </Text>
                       <Text style={styles.emptyFreeTimeSub}>
                         {tasks.length > 0 && !showDoneTasks
-                          ? 'All tasks are completed! Turn on "Show Done" above to view or undo completed tasks.'
-                          : 'All your assignments are done. Sync Moodle/Webwork in Settings or tap "+ Task" to add a manual assignment.'}
+                          ? t.allTasksCompletedShowDoneHint
+                          : t.allAssignmentsDoneHint}
                       </Text>
                     </View>
                   );
@@ -6777,7 +6831,7 @@ export default function App() {
                   const d = new Date(deadlineISO);
                   const ms = d.getTime();
                   if (Number.isNaN(ms)) return deadlineISO;
-                  const dayLabel = DAYS[d.getDay()] || '';
+                  const dayLabel = t.daysFull[d.getDay()] || DAYS[d.getDay()] || '';
                   const dd = String(d.getDate()).padStart(2, '0');
                   const mm = String(d.getMonth() + 1).padStart(2, '0');
                   const yyyy = d.getFullYear();
@@ -6790,7 +6844,7 @@ export default function App() {
                   const d = new Date(deadlineISO);
                   const ms = d.getTime();
                   if (Number.isNaN(ms)) return deadlineISO;
-                  const dayLabel = DAYS[d.getDay()] || '';
+                  const dayLabel = t.daysFull[d.getDay()] || DAYS[d.getDay()] || '';
                   const dd = String(d.getDate()).padStart(2, '0');
                   const mm = String(d.getMonth() + 1).padStart(2, '0');
                   const hh = String(d.getHours()).padStart(2, '0');
@@ -6818,7 +6872,7 @@ export default function App() {
                   const deadlineMs = deadlineDate.getTime();
                   const isOverdue =
                     !isDone && !Number.isNaN(deadlineMs) && deadlineMs < nowMs;
-                  const countdown = formatTaskCountdown(tsk.deadlineISO, nowMs);
+                  const countdown = t.formatTaskCountdown(tsk.deadlineISO, nowMs);
                   const taskColor = getTaskCourseColor(tsk);
                   const isMinimized = Boolean(minimizedTaskIds[tsk.id]);
                   const accentColor = isDone
@@ -6903,25 +6957,25 @@ export default function App() {
                                 ? `${tsk.courseId} • ${
                                     tsk.courseTitle ||
                                     tsk.groupTitle ||
-                                    'Course'
+                                    t.fallbackCourseLabel
                                   }`
                                 : tsk.courseTitle ||
                                   tsk.groupTitle ||
-                                  'General'}
+                                  t.generalBundleLabel}
                             </Text>
                           </View>
 
                           {isDone ? (
                             <View style={styles.myTasksCompletedBadge}>
                               <Text style={styles.myTasksCompletedBadgeText}>
-                                ✓ COMPLETED
+                                {t.completedBadge}
                               </Text>
                             </View>
                           ) : (
                             isOverdue && (
                               <View style={styles.myTasksOverdueBadge}>
                                 <Text style={styles.myTasksOverdueBadgeText}>
-                                  ⚠️ OVERDUE
+                                  {t.overdueBadge}
                                 </Text>
                               </View>
                             )
@@ -6930,10 +6984,10 @@ export default function App() {
                           {tsk.source && (
                             <Text style={styles.myTasksSourceLabel}>
                               {tsk.source === 'Moodle'
-                                ? '🎓 Moodle'
+                                ? t.sourceMoodle
                                 : tsk.source === 'Webwork'
-                                ? '💻 Webwork'
-                                : '📝 Manual'}
+                                ? t.sourceWebwork
+                                : t.sourceManual}
                             </Text>
                           )}
                         </View>
@@ -6962,7 +7016,7 @@ export default function App() {
                           ]}
                         >
                           {isDone
-                            ? '✓ Marked as Done'
+                            ? t.markedAsDoneText
                             : `${isOverdue ? '🚨 ' : '⏳ '}${countdown.text}`}
                         </Text>
                       </TouchableOpacity>
@@ -6975,7 +7029,7 @@ export default function App() {
                             onPress={() => handleUndoneTask(tsk)}
                           >
                             <Text style={styles.myTasksUndoneBtnText}>
-                              UNDONE
+                              {t.btnUndoneShort}
                             </Text>
                           </TouchableOpacity>
                         ) : (
@@ -6985,7 +7039,7 @@ export default function App() {
                             onPress={() => handleCompleteTask(tsk)}
                           >
                             <Text style={styles.myTasksDoneBtnText}>
-                              ✓ DONE
+                              {t.btnTaskDone}
                             </Text>
                           </TouchableOpacity>
                         )}
@@ -7092,7 +7146,7 @@ export default function App() {
                       matchedActiveCourse?.courseId || rawCourseId || undefined;
                     const resolvedName =
                       matchedActiveCourse?.title ||
-                      (!isGenericTitle ? rawTitle : 'General');
+                      (!isGenericTitle ? rawTitle : t.generalBundleLabel);
 
                     bundleMap.set(bundleKey, {
                       key: bundleKey,
@@ -7157,7 +7211,7 @@ export default function App() {
                       const nextDueCompact = formatCompactDue(
                         bundle.earliestTask.deadlineISO
                       );
-                      const nextCountdown = formatTaskCountdown(
+                      const nextCountdown = t.formatTaskCountdown(
                         bundle.earliestTask.deadlineISO,
                         nowMs
                       );
@@ -7199,8 +7253,7 @@ export default function App() {
                                 <Text
                                   style={styles.myTasksBundleCountBadgeText}
                                 >
-                                  {bundle.tasks.length}{' '}
-                                  {bundle.tasks.length === 1 ? 'task' : 'tasks'}
+                                  {t.taskCountBadge(bundle.tasks.length)}
                                 </Text>
                               </View>
                               <Text
@@ -7270,8 +7323,8 @@ export default function App() {
                                   ]}
                                   numberOfLines={1}
                                 >
-                                  {bundle.hasOverdue ? '🚨 ' : '⏳ '}Next due:{' '}
-                                  {nextDueCompact} ({nextCountdown.text})
+                                  {bundle.hasOverdue ? '🚨 ' : '⏳ '}
+                                  {t.nextDuePrefix(nextDueCompact, nextCountdown.text)}
                                 </Text>
                               </View>
                             </View>
@@ -7281,8 +7334,7 @@ export default function App() {
                                 <Text
                                   style={styles.myTasksBundleCountBadgeText}
                                 >
-                                  {bundle.tasks.length}{' '}
-                                  {bundle.tasks.length === 1 ? 'task' : 'tasks'}
+                                  {t.taskCountBadge(bundle.tasks.length)}
                                 </Text>
                               </View>
                               <Text style={styles.myTasksMinimizedChevron}>
@@ -7304,7 +7356,7 @@ export default function App() {
                       <View style={styles.myTasksDoneSectionWrap}>
                         {sortedBundles.length > 0 && (
                           <Text style={styles.myTasksDoneSectionHeader}>
-                            ✓ Completed Tasks ({doneVisibleTasks.length})
+                            {t.completedTasksSectionHeader(doneVisibleTasks.length)}
                           </Text>
                         )}
                         {doneVisibleTasks.map((tsk) =>
@@ -7328,10 +7380,9 @@ export default function App() {
         >
           <View style={styles.modalBackdrop}>
             <View style={styles.inspectorCard}>
-              <Text style={styles.inspectorTitle}>📥 Import Schedule</Text>
+              <Text style={styles.inspectorTitle}>{t.importScheduleModalTitle}</Text>
               <Text style={styles.inspectorMeta}>
-                Paste your exported MeatSpoon backup JSON below and tap "Load
-                Backup" to restore your courses, custom events, and tasks.
+                {t.importScheduleModalSub}
               </Text>
 
               <TextInput
@@ -7347,7 +7398,7 @@ export default function App() {
                   },
                 ]}
                 multiline
-                placeholder='Paste backup JSON here (e.g. {"version": 1, "events": [...], "tasks": [...]})...'
+                placeholder={t.pasteBackupPlaceholder}
                 placeholderTextColor={appTheme.textMuted}
                 value={importJsonText}
                 onChangeText={setImportJsonText}
@@ -7368,7 +7419,7 @@ export default function App() {
                     ]}
                     onPress={handleLoadBackupFromText}
                   >
-                    <Text style={styles.btnText}>Load Backup</Text>
+                    <Text style={styles.btnText}>{t.btnLoadBackup}</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
@@ -7381,7 +7432,7 @@ export default function App() {
                       setBackupModalVisible(false);
                     }}
                   >
-                    <Text style={styles.btnText}>Cancel</Text>
+                    <Text style={styles.btnText}>{t.btnCancel}</Text>
                   </TouchableOpacity>
                 </View>
               )}
@@ -7398,11 +7449,9 @@ export default function App() {
         >
           <View style={styles.modalBackdrop}>
             <View style={styles.inspectorCard}>
-              <Text style={styles.inspectorTitle}>ℹ️ About MeatSpoon</Text>
+              <Text style={styles.inspectorTitle}>{t.aboutModalTitle}</Text>
               <Text style={styles.aboutBodyText}>
-                MeatSpoon is an independent, unofficial schedule management tool created for students.{'\n\n'}
-                Course data is sourced from Cheesefork, an independent student initiative.{'\n\n'}
-                This app is not affiliated with, endorsed by, or connected to the Technion - Israel Institute of Technology in any official capacity.
+                {t.aboutBodyText}
               </Text>
               <TouchableOpacity
                 style={[
@@ -7411,7 +7460,7 @@ export default function App() {
                 ]}
                 onPress={() => setAboutModalVisible(false)}
               >
-                <Text style={styles.btnText}>Close</Text>
+                <Text style={styles.btnText}>{t.btnClose}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -7484,11 +7533,11 @@ export default function App() {
               <View style={styles.moodleHeader}>
                 <View style={{ flex: 1, marginRight: 8 }}>
                   <Text style={styles.moodleHeaderTitle}>
-                    💻 Technion Webwork Task Sync
+                    {t.webworkSyncTitle}
                   </Text>
                   <Text style={styles.moodleHeaderSub} numberOfLines={1}>
                     {webworkSyncing
-                      ? 'Scanning open Webwork homework sets & due dates...'
+                      ? t.webworkScanningSub
                       : webworkCurrentUrl}
                   </Text>
                 </View>
@@ -7505,11 +7554,11 @@ export default function App() {
                       `);
                     }}
                   >
-                    <Text style={styles.btnText}>Sync Now</Text>
+                    <Text style={styles.btnText}>{t.btnWebworkSyncNow}</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity onPress={() => setWebworkModalVisible(false)}>
-                    <Text style={styles.closeText}>Close</Text>
+                    <Text style={styles.closeText}>{t.btnClose}</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -7523,7 +7572,7 @@ export default function App() {
                 >
                   <ActivityIndicator size="small" color="#FFFFFF" />
                   <Text style={styles.moodleSyncBannerText}>
-                    Extracting open Webwork assignments...
+                    {t.webworkExtractingBanner}
                   </Text>
                 </View>
               ) : (
@@ -7534,7 +7583,7 @@ export default function App() {
                   ]}
                 >
                   <Text style={styles.moodleSyncBannerText}>
-                    Open your course in Moodle and tap its Webwork link to auto-sync
+                    {t.webworkIdleBanner}
                   </Text>
                 </View>
               )}
@@ -8209,6 +8258,35 @@ function createAppStyles(
       fontWeight: '700',
     },
     settingsThemeModeBtnTextActive: {
+      color: '#FFFFFF',
+      fontWeight: '800',
+    },
+    settingsLanguageSegmentWrap: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: theme.settingsControlBg,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: theme.settingsBorder,
+      padding: 2,
+      gap: 2,
+    },
+    settingsLanguageSegmentBtn: {
+      paddingVertical: 5,
+      paddingHorizontal: 12,
+      borderRadius: 6,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    settingsLanguageSegmentBtnActive: {
+      backgroundColor: '#2563EB',
+    },
+    settingsLanguageSegmentText: {
+      color: theme.textSecondary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    settingsLanguageSegmentTextActive: {
       color: '#FFFFFF',
       fontWeight: '800',
     },

@@ -5,12 +5,15 @@ import {
   FlexWidget,
   ListWidget,
   OverlapWidget,
+  SvgWidget,
   TextWidget,
 } from 'react-native-android-widget';
 import type {
   AndroidWidgetSnapshot,
   WidgetTimelineListItem,
 } from './widgetDataHelper.android';
+import type { CalendarSkin } from '../components/CalendarSkins';
+import { isLightColor } from '../utils/colorPalette';
 
 export interface DailyScheduleWidgetProps {
   snapshot: AndroidWidgetSnapshot;
@@ -20,6 +23,95 @@ export interface DailyScheduleWidgetProps {
 const TIME_AXIS_WIDTH = 34;
 const PIXELS_PER_HOUR_WIDGET = 52;
 const MIN_CARD_HEIGHT = 56;
+
+function toHexWithAlpha(hex: `#${string}`, alphaHex: string): `#${string}` {
+  const clean = (hex || '#2563EB').replace(/^#/, '').slice(0, 6);
+  return `#${clean}${alphaHex}` as `#${string}`;
+}
+
+/**
+ * Builds a lightweight SVG background pattern string for the active `calendarSkin`.
+ */
+function buildWidgetSkinBackgroundSvg(
+  skin: CalendarSkin,
+  isDark: boolean
+): string | null {
+  if (skin === 'corkboard') {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 280" width="100%" height="100%">
+      <circle cx="22" cy="18" r="2.2" fill="#6D431F" fill-opacity="0.28"/>
+      <circle cx="68" cy="34" r="1.8" fill="#F5D0A9" fill-opacity="0.26"/>
+      <circle cx="132" cy="24" r="2.5" fill="#5C3614" fill-opacity="0.24"/>
+      <circle cx="176" cy="48" r="1.9" fill="#F5D0A9" fill-opacity="0.25"/>
+      <circle cx="42" cy="76" r="2.1" fill="#5C3614" fill-opacity="0.25"/>
+      <circle cx="105" cy="88" r="2.4" fill="#F5D0A9" fill-opacity="0.24"/>
+      <circle cx="158" cy="102" r="2.0" fill="#6D431F" fill-opacity="0.28"/>
+      <circle cx="28" cy="134" r="2.3" fill="#F5D0A9" fill-opacity="0.24"/>
+      <circle cx="88" cy="146" r="2.1" fill="#5C3614" fill-opacity="0.26"/>
+      <circle cx="144" cy="162" r="2.5" fill="#F5D0A9" fill-opacity="0.24"/>
+      <circle cx="52" cy="198" r="2.2" fill="#6D431F" fill-opacity="0.27"/>
+      <circle cx="118" cy="212" r="1.9" fill="#5C3614" fill-opacity="0.25"/>
+      <circle cx="172" cy="228" r="2.3" fill="#F5D0A9" fill-opacity="0.25"/>
+      <circle cx="34" cy="254" r="2.0" fill="#5C3614" fill-opacity="0.25"/>
+      <circle cx="138" cy="264" r="2.2" fill="#6D431F" fill-opacity="0.26"/>
+    </svg>`;
+  }
+
+  if (skin === 'lego') {
+    const strokeCol = isDark ? '#FFFFFF' : '#475569';
+    const strokeOp = isDark ? '0.16' : '0.20';
+    const fillCol = isDark ? '#FFFFFF' : '#0F172A';
+    const fillOp = isDark ? '0.04' : '0.04';
+    const rows = [24, 60, 96, 132, 168, 204, 240];
+    const cols = [24, 62, 100, 138, 176];
+    const circles = rows
+      .map((cy) =>
+        cols
+          .map(
+            (cx) =>
+              `<circle cx="${cx}" cy="${cy}" r="6" fill="${fillCol}" fill-opacity="${fillOp}" stroke="${strokeCol}" stroke-width="1.3" stroke-opacity="${strokeOp}"/>`
+          )
+          .join('')
+      )
+      .join('');
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 264" width="100%" height="100%">${circles}</svg>`;
+  }
+
+  if (skin === 'notebook') {
+    const lines = [
+      18, 36, 54, 72, 90, 108, 126, 144, 162, 180, 198, 216, 234, 252,
+    ]
+      .map(
+        (y) =>
+          `<line x1="0" y1="${y}" x2="220" y2="${y}" stroke="#CBDCEB" stroke-width="1"/>`
+      )
+      .join('');
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 270" width="100%" height="100%">
+      ${lines}
+      <line x1="26" y1="0" x2="26" y2="270" stroke="#E57373" stroke-width="1.4" stroke-opacity="0.85"/>
+      <line x1="29" y1="0" x2="29" y2="270" stroke="#E57373" stroke-width="0.8" stroke-opacity="0.45"/>
+    </svg>`;
+  }
+
+  if (skin === 'papercuts') {
+    const speckDark = isDark ? '#000000' : '#2D2319';
+    const speckLight = '#FFFDF9';
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 260" width="100%" height="100%">
+      <rect x="18" y="22" width="7" height="1.2" fill="${speckDark}" fill-opacity="0.16"/>
+      <rect x="74" y="38" width="6" height="1.2" fill="${speckLight}" fill-opacity="0.18"/>
+      <rect x="142" y="28" width="8" height="1.2" fill="${speckDark}" fill-opacity="0.15"/>
+      <rect x="36" y="74" width="6" height="1.2" fill="${speckLight}" fill-opacity="0.17"/>
+      <rect x="112" y="88" width="8" height="1.2" fill="${speckDark}" fill-opacity="0.16"/>
+      <rect x="164" y="112" width="6" height="1.2" fill="${speckLight}" fill-opacity="0.17"/>
+      <rect x="28" y="144" width="7" height="1.2" fill="${speckDark}" fill-opacity="0.16"/>
+      <rect x="94" y="162" width="8" height="1.2" fill="${speckLight}" fill-opacity="0.18"/>
+      <rect x="152" y="186" width="7" height="1.2" fill="${speckDark}" fill-opacity="0.16"/>
+      <rect x="48" y="218" width="8" height="1.2" fill="${speckLight}" fill-opacity="0.17"/>
+      <rect x="128" y="236" width="7" height="1.2" fill="${speckDark}" fill-opacity="0.15"/>
+    </svg>`;
+  }
+
+  return null;
+}
 
 /**
  * Renders the clean gray timeline indicator (dot + horizontal gray line, NO time text).
@@ -59,7 +151,7 @@ function renderGapSpacerRow(
   item: Extract<WidgetTimelineListItem, { kind: 'gap' }>,
   idx: number,
   showTimeAxis: boolean,
-  surfaceBg: `#${string}`,
+  rowBg: `#${string}`,
   mutedColor: `#${string}`,
   explicitGapHeightDp?: number
 ) {
@@ -124,7 +216,7 @@ function renderGapSpacerRow(
         style={{
           width: 'match_parent',
           height: gapHeight,
-          backgroundColor: surfaceBg,
+          backgroundColor: rowBg,
         }}
       >
         {gapBody}
@@ -141,10 +233,9 @@ function renderGapSpacerRow(
         height: gapHeight,
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: surfaceBg,
+        backgroundColor: rowBg,
       }}
     >
-      {/* Keep Side Time Axis Column clean across the gap */}
       <FlexWidget
         style={{
           width: TIME_AXIS_WIDTH,
@@ -168,8 +259,9 @@ function renderEventItemRow(
   item: Extract<WidgetTimelineListItem, { kind: 'event' }>,
   idx: number,
   showTimeAxis: boolean,
-  surfaceBg: `#${string}`,
+  rowBg: `#${string}`,
   mutedColor: `#${string}`,
+  calendarSkin: CalendarSkin,
   explicitCardHeightDp?: number,
   rowPaddingVertical = 2
 ) {
@@ -194,20 +286,142 @@ function renderEventItemRow(
     .filter(Boolean)
     .join(' • ');
 
+  const baseHex = color || '#2563EB';
+  const isNotebook = calendarSkin === 'notebook';
+  const lightBase = isLightColor(baseHex);
+
+  const titleTextColor: `#${string}` = isNotebook
+    ? '#1A1A24'
+    : lightBase
+    ? '#111827'
+    : '#FFFFFF';
+  const timeTextColor: `#${string}` = isNotebook
+    ? '#252538'
+    : lightBase
+    ? '#1F2937'
+    : '#F3F4F6';
+  const subTextColor: `#${string}` = isNotebook
+    ? '#323248'
+    : lightBase
+    ? '#374151'
+    : '#E5E7EB';
+
+  // Build skin-specific FlexWidget card style
+  const getSkinnedCardStyle = (): any => {
+    const common = {
+      width: 'match_parent' as const,
+      height: cardHeight,
+      flexDirection: 'column' as const,
+      justifyContent: 'center' as const,
+      paddingHorizontal: isCompactFitCard ? 6 : 8,
+      paddingVertical: isCompactFitCard ? 2 : 5,
+    };
+
+    if (calendarSkin === 'corkboard') {
+      return {
+        ...common,
+        backgroundColor: baseHex,
+        borderRadius: 2,
+        borderTopWidth: 1,
+        borderLeftWidth: 1,
+        borderBottomWidth: 3,
+        borderRightWidth: 3,
+        borderTopColor: '#FFFFFF38',
+        borderLeftColor: '#FFFFFF24',
+        borderBottomColor: '#2B160466',
+        borderRightColor: '#2B160455',
+      };
+    }
+
+    if (calendarSkin === 'lego') {
+      return {
+        ...common,
+        backgroundColor: baseHex,
+        borderRadius: 3,
+        borderTopWidth: 2.5,
+        borderLeftWidth: 2.5,
+        borderBottomWidth: 3,
+        borderRightWidth: 3,
+        borderTopColor: '#FFFFFF73',
+        borderLeftColor: '#FFFFFF73',
+        borderBottomColor: '#00000066',
+        borderRightColor: '#00000066',
+      };
+    }
+
+    if (calendarSkin === 'comics') {
+      return {
+        ...common,
+        backgroundColor: baseHex,
+        borderRadius: 4,
+        borderTopWidth: 2.5,
+        borderLeftWidth: 2.5,
+        borderBottomWidth: 5,
+        borderRightWidth: 5,
+        borderColor: '#000000',
+      };
+    }
+
+    if (calendarSkin === 'notebook') {
+      return {
+        ...common,
+        backgroundColor: toHexWithAlpha(baseHex, '66'),
+        borderRadius: 6,
+        borderLeftWidth: 3.5,
+        borderRightWidth: 1.5,
+        borderLeftColor: baseHex,
+        borderRightColor: toHexWithAlpha(baseHex, '99'),
+      };
+    }
+
+    if (calendarSkin === 'papercuts') {
+      return {
+        ...common,
+        backgroundColor: baseHex,
+        borderRadius: isCompactFitCard ? 7 : 9,
+        borderTopWidth: 1,
+        borderLeftWidth: 1,
+        borderBottomWidth: 3.5,
+        borderRightWidth: 2.5,
+        borderTopColor: '#FFFFFF40',
+        borderLeftColor: '#FFFFFF24',
+        borderBottomColor: '#00000066',
+        borderRightColor: '#0000004D',
+      };
+    }
+
+    return {
+      ...common,
+      backgroundColor: baseHex,
+      borderRadius: isCompactFitCard ? 6 : 8,
+    };
+  };
+
   const eventCardBody = (
-    <FlexWidget
-      clickAction="OPEN_APP"
-      style={{
-        width: 'match_parent',
-        height: cardHeight,
-        flexDirection: 'column',
-        justifyContent: 'center',
-        backgroundColor: color || '#2563EB',
-        borderRadius: isCompactFitCard ? 6 : 8,
-        paddingHorizontal: isCompactFitCard ? 6 : 8,
-        paddingVertical: isCompactFitCard ? 2 : 5,
-      }}
-    >
+    <FlexWidget clickAction="OPEN_APP" style={getSkinnedCardStyle()}>
+      {/* Corkboard sticky-note top pushpin accent */}
+      {calendarSkin === 'corkboard' && !isVeryCompactFitCard && (
+        <FlexWidget
+          style={{
+            width: 'match_parent',
+            flexDirection: 'row',
+            justifyContent: 'center',
+            marginBottom: 1,
+          }}
+        >
+          <FlexWidget
+            style={{
+              width: 6,
+              height: 6,
+              borderRadius: 3,
+              backgroundColor: '#DC2626',
+              borderWidth: 1,
+              borderColor: '#7F1D1D',
+            }}
+          />
+        </FlexWidget>
+      )}
+
       <TextWidget
         text={
           isVeryCompactFitCard
@@ -217,7 +431,7 @@ function renderEventItemRow(
         maxLines={1}
         truncate="END"
         style={{
-          color: '#F3F4F6',
+          color: timeTextColor,
           fontSize: isCompactFitCard ? 8.5 : 9,
           fontWeight: 'bold',
         }}
@@ -228,7 +442,7 @@ function renderEventItemRow(
           maxLines={1}
           truncate="END"
           style={{
-            color: '#FFFFFF',
+            color: titleTextColor,
             fontSize: isCompactFitCard ? 10 : 11,
             fontWeight: 'bold',
           }}
@@ -240,7 +454,7 @@ function renderEventItemRow(
           maxLines={1}
           truncate="END"
           style={{
-            color: '#E5E7EB',
+            color: subTextColor,
             fontSize: 9.5,
           }}
         />
@@ -298,7 +512,7 @@ function renderEventItemRow(
         style={{
           width: 'match_parent',
           paddingVertical: rowPaddingVertical,
-          backgroundColor: surfaceBg,
+          backgroundColor: rowBg,
         }}
       >
         {cardWithOptionalOverlay}
@@ -315,7 +529,7 @@ function renderEventItemRow(
         flexDirection: 'row',
         alignItems: 'center',
         paddingVertical: rowPaddingVertical,
-        backgroundColor: surfaceBg,
+        backgroundColor: rowBg,
       }}
     >
       {/* Slim Left Side Time Axis Column */}
@@ -381,7 +595,6 @@ function computeFittedItemHeights(
     effectiveTotalH - outerPad - headerBarH - pinnedBarH
   );
 
-  // Reserve fixed height for standalone 'now' rows and 2dp vertical padding per event row
   let fixedReservedH = 0;
   const rawWeights: number[] = [];
 
@@ -390,11 +603,10 @@ function computeFittedItemHeights(
       fixedReservedH += 11;
       rawWeights.push(0);
     } else if (item.kind === 'gap') {
-      // Subtle gap weight proportional to gap duration, clamped
       const gapW = Math.max(0.28, Math.min(0.85, item.durationHours * 0.3));
       rawWeights.push(gapW);
     } else {
-      fixedReservedH += 2; // 1dp top + 1dp bottom row padding in fit mode
+      fixedReservedH += 2;
       const dur = Math.max(0.75, item.event.endHour - item.event.startHour);
       rawWeights.push(dur);
     }
@@ -420,6 +632,10 @@ export function DailyScheduleWidget({
   widgetHeightDp = 240,
 }: DailyScheduleWidgetProps) {
   const dayHeaderLabel = snapshot?.dayHeaderLabel || 'Today';
+  const dueCountLabel = snapshot?.dueCountLabel || 'MeatSpoon';
+  const emptyTitleText =
+    snapshot?.emptyTitleText || 'No classes scheduled today';
+  const emptySubText = snapshot?.emptySubText || 'Tap to open MeatSpoon';
   const pinnedTodayTasks = Array.isArray(snapshot?.pinnedTodayTasks)
     ? snapshot.pinnedTodayTasks
     : [];
@@ -428,6 +644,9 @@ export function DailyScheduleWidget({
     : [];
   const showTimeAxis = Boolean(snapshot?.widgetShowTimeAxis);
   const fitToLength = Boolean(snapshot?.widgetFitToLength);
+  const calendarSkin: CalendarSkin = snapshot?.calendarSkin || 'default';
+  const isDarkWidget =
+    snapshot?.isDarkWidget !== undefined ? snapshot.isDarkWidget : true;
   const hasEvents = timelineItems.some((item) => item.kind === 'event');
 
   const headerBgColor = snapshot?.headerBgColor || '#111827';
@@ -438,6 +657,11 @@ export function DailyScheduleWidget({
   const bodyTextColor = snapshot?.widgetBodyTextColor || '#E5E7EB';
   const mutedTextColor = snapshot?.widgetMutedTextColor || '#9CA3AF';
 
+  const skinBgSvg = buildWidgetSkinBackgroundSvg(calendarSkin, isDarkWidget);
+  // When an SVG background is active in fit-to-length or empty mode, keep inner row backgrounds transparent so the SVG texture shows through
+  const rowBg: `#${string}` =
+    skinBgSvg && fitToLength ? ('#00000000' as `#${string}`) : surfaceBg;
+
   const fittedHeights =
     fitToLength && hasEvents
       ? computeFittedItemHeights(
@@ -447,10 +671,7 @@ export function DailyScheduleWidget({
         )
       : null;
 
-  const renderTimelineItem = (
-    item: WidgetTimelineListItem,
-    idx: number
-  ) => {
+  const renderTimelineItem = (item: WidgetTimelineListItem, idx: number) => {
     if (item.kind === 'now') {
       return (
         <FlexWidget
@@ -461,7 +682,7 @@ export function DailyScheduleWidget({
             flexDirection: 'row',
             alignItems: 'center',
             paddingVertical: fitToLength ? 2 : 4,
-            backgroundColor: surfaceBg,
+            backgroundColor: rowBg,
           }}
         >
           {showTimeAxis && (
@@ -489,7 +710,7 @@ export function DailyScheduleWidget({
         item,
         idx,
         showTimeAxis,
-        surfaceBg,
+        rowBg,
         mutedTextColor,
         fittedHeights ? fittedHeights[idx] : undefined
       );
@@ -499,23 +720,28 @@ export function DailyScheduleWidget({
       item,
       idx,
       showTimeAxis,
-      surfaceBg,
+      rowBg,
       mutedTextColor,
+      calendarSkin,
       fittedHeights ? fittedHeights[idx] : undefined,
       fitToLength ? 1 : 2
     );
   };
 
-  return (
+  const outerBorderStyle: any =
+    calendarSkin === 'corkboard'
+      ? { borderWidth: 3, borderColor: '#6D431F' }
+      : calendarSkin === 'comics'
+      ? { borderWidth: 2.5, borderColor: '#000000' }
+      : {};
+
+  const widgetContent = (
     <FlexWidget
       clickAction="OPEN_APP"
-      accessibilityLabel="MeatSpoon Daily Schedule"
       style={{
         height: 'match_parent',
         width: 'match_parent',
         flexDirection: 'column',
-        backgroundColor: surfaceBg,
-        borderRadius: 16,
         padding: 8,
       }}
     >
@@ -528,7 +754,9 @@ export function DailyScheduleWidget({
           alignItems: 'center',
           justifyContent: 'space-between',
           backgroundColor: headerBgColor,
-          borderRadius: 8,
+          borderRadius: calendarSkin === 'comics' ? 4 : 8,
+          borderWidth: calendarSkin === 'comics' ? 2 : 0,
+          borderColor: '#000000',
           paddingHorizontal: 8,
           paddingVertical: 5,
           marginBottom: 5,
@@ -545,11 +773,7 @@ export function DailyScheduleWidget({
           }}
         />
         <TextWidget
-          text={
-            pinnedTodayTasks.length > 0
-              ? `${pinnedTodayTasks.length} due`
-              : 'MeatSpoon'
-          }
+          text={dueCountLabel}
           maxLines={1}
           style={{
             color: headerSubTextColor,
@@ -559,7 +783,7 @@ export function DailyScheduleWidget({
         />
       </FlexWidget>
 
-      {/* Top Pinned Tasks Bar (Non-Scrolling): compact colored pills matching calendar day header */}
+      {/* Top Pinned Tasks Bar (Non-Scrolling) */}
       {pinnedTodayTasks.length > 0 && (
         <FlexWidget
           clickAction="OPEN_APP"
@@ -580,8 +804,13 @@ export function DailyScheduleWidget({
                 flexDirection: 'row',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                backgroundColor: tsk.color || '#2563EB',
-                borderRadius: 6,
+                backgroundColor:
+                  calendarSkin === 'notebook'
+                    ? toHexWithAlpha(tsk.color || '#2563EB', '66')
+                    : tsk.color || '#2563EB',
+                borderRadius: calendarSkin === 'corkboard' ? 2 : 6,
+                borderWidth: calendarSkin === 'comics' ? 1.5 : 0,
+                borderColor: '#000000',
                 paddingHorizontal: 6,
                 paddingVertical: 3,
               }}
@@ -591,7 +820,7 @@ export function DailyScheduleWidget({
                 maxLines={1}
                 truncate="END"
                 style={{
-                  color: '#FFFFFF',
+                  color: calendarSkin === 'notebook' ? '#1A1A24' : '#FFFFFF',
                   fontSize: 9.5,
                   fontWeight: 'bold',
                 }}
@@ -600,7 +829,7 @@ export function DailyScheduleWidget({
                 text={tsk.dueTimeLabel || ''}
                 maxLines={1}
                 style={{
-                  color: '#F3F4F6',
+                  color: calendarSkin === 'notebook' ? '#252538' : '#F3F4F6',
                   fontSize: 8.5,
                   fontWeight: 'bold',
                 }}
@@ -610,7 +839,7 @@ export function DailyScheduleWidget({
         </FlexWidget>
       )}
 
-      {/* Main Events Area: Empty State vs Non-Scrolling Fit-to-Length FlexWidget vs Scrollable ListWidget */}
+      {/* Main Events Area */}
       {!hasEvents ? (
         <FlexWidget
           clickAction="OPEN_APP"
@@ -620,7 +849,9 @@ export function DailyScheduleWidget({
             flexDirection: 'column',
             justifyContent: 'center',
             alignItems: 'center',
-            backgroundColor: emptyCardBg,
+            backgroundColor: skinBgSvg
+              ? ('#00000000' as `#${string}`)
+              : emptyCardBg,
             borderRadius: 10,
             padding: 10,
           }}
@@ -634,7 +865,7 @@ export function DailyScheduleWidget({
             {renderCleanGrayTimelineBar()}
           </FlexWidget>
           <TextWidget
-            text="No classes scheduled today"
+            text={emptyTitleText}
             style={{
               color: bodyTextColor,
               fontSize: 11,
@@ -643,7 +874,7 @@ export function DailyScheduleWidget({
             }}
           />
           <TextWidget
-            text="Tap to open MeatSpoon"
+            text={emptySubText}
             style={{
               color: mutedTextColor,
               fontSize: 9.5,
@@ -660,7 +891,7 @@ export function DailyScheduleWidget({
             width: 'match_parent',
             flexDirection: 'column',
             justifyContent: 'space-between',
-            backgroundColor: surfaceBg,
+            backgroundColor: rowBg,
           }}
         >
           {timelineItems.map((item, idx) => renderTimelineItem(item, idx))}
@@ -677,5 +908,30 @@ export function DailyScheduleWidget({
         </ListWidget>
       )}
     </FlexWidget>
+  );
+
+  return (
+    <OverlapWidget
+      clickAction="OPEN_APP"
+      accessibilityLabel="MeatSpoon Daily Schedule"
+      style={{
+        height: 'match_parent',
+        width: 'match_parent',
+        backgroundColor: surfaceBg,
+        borderRadius: 16,
+        ...outerBorderStyle,
+      }}
+    >
+      {skinBgSvg && (
+        <SvgWidget
+          svg={skinBgSvg}
+          style={{
+            width: 'match_parent',
+            height: 'match_parent',
+          }}
+        />
+      )}
+      {widgetContent}
+    </OverlapWidget>
   );
 }

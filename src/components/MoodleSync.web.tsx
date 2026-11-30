@@ -22,6 +22,7 @@ import {
   validateMoodleIcalExportUrl,
 } from '../services/moodleSync';
 import { MoodleSyncProps } from './MoodleSync.types';
+import { getAppStrings } from '../utils/i18n';
 
 const WEB_MOODLE_LAST_AUTOSYNC_KEY = '@meatspoon_web_moodle_last_autosync_ms';
 const WEB_MOODLE_AUTOSYNC_THROTTLE_MS = 30 * 60 * 1000; // 30 minutes
@@ -54,12 +55,15 @@ export default function MoodleSync({
   onTasksSynced,
   onShowToast,
   isDark = true,
+  appLanguage = 'en',
 }: MoodleSyncProps) {
   const [syncing, setSyncing] = useState(false);
   const [draftUrl, setDraftUrl] = useState(moodleIcalUrl || '');
   const [isEditingUrl, setIsEditingUrl] = useState(false);
+  const [showSetupHelp, setShowSetupHelp] = useState(false);
   const isMountedRef = useRef(true);
   const runtimeAutoSyncAttemptedRef = useRef(false);
+  const t = getAppStrings(appLanguage);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -369,7 +373,9 @@ export default function MoodleSync({
           <View style={styles.connectedHeaderRow}>
             <View style={styles.connectedBadge}>
               <View style={styles.connectedDot} />
-              <Text style={styles.connectedBadgeText}>Auto-Sync Connected</Text>
+              <Text style={styles.connectedBadgeText}>
+                {t.moodleAutoSyncConnected}
+              </Text>
             </View>
             <Text
               style={[styles.connectedDomainText, { color: textSecondary }]}
@@ -385,7 +391,7 @@ export default function MoodleSync({
             <View style={styles.rolloverWarningBox}>
               <Text style={styles.rolloverWarningText}>
                 ⚠️ Saved URL is from moodle{rolloverInfo.urlYearSuffix}. Tap
-                "Change URL" below to link {dynamicMoodleBaseUrl}.
+                "{t.moodleChangeUrl}" below to link {dynamicMoodleBaseUrl}.
               </Text>
             </View>
           )}
@@ -397,7 +403,7 @@ export default function MoodleSync({
             onPress={() => handleSyncSavedOrNewUrl(moodleIcalUrl, false)}
           >
             <Text style={styles.primaryBtnText}>
-              {syncing ? '⏳ Syncing Moodle...' : '🔄 Sync Now'}
+              {syncing ? t.syncingBtn : t.syncNowBtn}
             </Text>
           </TouchableOpacity>
 
@@ -409,7 +415,7 @@ export default function MoodleSync({
                 setIsEditingUrl(true);
               }}
             >
-              <Text style={styles.subtleLinkText}>Change URL</Text>
+              <Text style={styles.subtleLinkText}>{t.moodleChangeUrl}</Text>
             </TouchableOpacity>
 
             <Text style={{ color: textSecondary, fontSize: 12 }}>•</Text>
@@ -419,7 +425,7 @@ export default function MoodleSync({
               onPress={handleDisconnectUrl}
             >
               <Text style={[styles.subtleLinkText, { color: '#EF4444' }]}>
-                Disconnect URL
+                {t.moodleDisconnectUrl}
               </Text>
             </TouchableOpacity>
           </View>
@@ -432,22 +438,78 @@ export default function MoodleSync({
             { backgroundColor: cardBg, borderColor: borderCol },
           ]}
         >
-          {/* Step 1: Open Moodle Calendar Export */}
-          <Text style={[styles.optionTitle, { color: textPrimary }]}>
-            Step 1: Get Calendar Export Link
-          </Text>
+          {/* Step 1: Open Moodle Calendar Export + '?' Help Icon Button */}
+          <View style={styles.stepTitleRow}>
+            <Text
+              style={[styles.optionTitle, { color: textPrimary, flex: 1 }]}
+            >
+              {t.moodleStep1Title}
+            </Text>
+            <TouchableOpacity
+              activeOpacity={0.8}
+              style={[
+                styles.helpIconBtn,
+                showSetupHelp && styles.helpIconBtnActive,
+              ]}
+              onPress={() => setShowSetupHelp((prev) => !prev)}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            >
+              <Text
+                style={[
+                  styles.helpIconBtnText,
+                  showSetupHelp && { color: '#FFFFFF' },
+                ]}
+              >
+                ?
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {showSetupHelp && (
+            <View
+              style={[
+                styles.helpStepsCard,
+                {
+                  backgroundColor: isDark
+                    ? 'rgba(37, 99, 235, 0.14)'
+                    : '#EFF6FF',
+                  borderColor: isDark ? '#3B82F6' : '#93C5FD',
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.helpStepsHeader,
+                  { color: isDark ? '#93C5FD' : '#1D4ED8' },
+                  t.isHe && { textAlign: 'right' },
+                ]}
+              >
+                {t.moodleHelpTitle}
+              </Text>
+              {t.moodleHelpSteps.map((stepStr, sIdx) => (
+                <Text
+                  key={`moodle-help-${sIdx}`}
+                  style={[
+                    styles.helpStepItemText,
+                    { color: textPrimary },
+                    t.isHe && { textAlign: 'right' },
+                  ]}
+                >
+                  {stepStr}
+                </Text>
+              ))}
+            </View>
+          )}
+
           <Text style={[styles.optionDesc, { color: textSecondary }]}>
-            Select 'All events' + 'Recent and next 60 days', click 'Get calendar
-            URL', and copy the link.
+            {t.moodleStep1Desc}
           </Text>
           <TouchableOpacity
             activeOpacity={0.85}
             style={styles.stepOneBtn}
             onPress={handleOpenMoodleExportPage}
           >
-            <Text style={styles.stepOneBtnText}>
-              🔗 Open Moodle Calendar Export
-            </Text>
+            <Text style={styles.stepOneBtnText}>{t.moodleOpenExportBtn}</Text>
           </TouchableOpacity>
 
           {/* Step 2: Paste Moodle iCal URL + Save & Sync */}
@@ -457,7 +519,7 @@ export default function MoodleSync({
               { color: textPrimary, marginTop: 8 },
             ]}
           >
-            Step 2: Connect Auto-Sync
+            {t.moodleStep2Title}
           </Text>
           <TextInput
             style={[
@@ -470,7 +532,7 @@ export default function MoodleSync({
             ]}
             value={draftUrl}
             onChangeText={setDraftUrl}
-            placeholder="Paste Moodle iCal URL here"
+            placeholder={t.moodleUrlPlaceholder}
             placeholderTextColor="#6B7280"
             autoCapitalize="none"
             autoCorrect={false}
@@ -486,7 +548,7 @@ export default function MoodleSync({
               onPress={() => handleSyncSavedOrNewUrl(draftUrl, true)}
             >
               <Text style={styles.primaryBtnText}>
-                {syncing ? '⏳ Connecting & Syncing...' : '💾 Save & Sync'}
+                {syncing ? t.moodleConnectingBtn : t.moodleSaveAndSyncBtn}
               </Text>
             </TouchableOpacity>
 
@@ -503,7 +565,7 @@ export default function MoodleSync({
                 }}
               >
                 <Text style={[styles.cancelEditBtnText, { color: textSecondary }]}>
-                  Cancel
+                  {t.cancelBtn}
                 </Text>
               </TouchableOpacity>
             )}
@@ -514,7 +576,7 @@ export default function MoodleSync({
       {/* Subtle Divider + Manual .ics Upload Fallback */}
       <View style={[styles.dividerRow, { borderTopColor: borderCol }]}>
         <Text style={[styles.fallbackLabel, { color: textSecondary }]}>
-          Manual Fallback
+          {t.moodleManualFallbackLabel}
         </Text>
         <TouchableOpacity
           activeOpacity={0.8}
@@ -523,7 +585,7 @@ export default function MoodleSync({
           onPress={handleUploadMoodleIcsFile}
         >
           <Text style={styles.secondaryBtnText}>
-            {syncing ? '⏳ Importing .ics...' : '📂 Upload .ics File'}
+            {syncing ? t.moodleImportingIcsBtn : t.moodleUploadIcsBtn}
           </Text>
         </TouchableOpacity>
       </View>
@@ -544,6 +606,48 @@ const styles = StyleSheet.create({
   optionTitle: {
     fontSize: 13.5,
     fontWeight: '800',
+  },
+  stepTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  helpIconBtn: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: 'rgba(59, 130, 246, 0.16)',
+    borderWidth: 1,
+    borderColor: '#3B82F6',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  helpIconBtnActive: {
+    backgroundColor: '#2563EB',
+    borderColor: '#60A5FA',
+  },
+  helpIconBtnText: {
+    color: '#3B82F6',
+    fontSize: 12.5,
+    fontWeight: '900',
+  },
+  helpStepsCard: {
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 10,
+    gap: 4,
+    marginVertical: 2,
+  },
+  helpStepsHeader: {
+    fontSize: 12,
+    fontWeight: '800',
+    marginBottom: 2,
+  },
+  helpStepItemText: {
+    fontSize: 11.5,
+    lineHeight: 16.5,
+    fontWeight: '600',
   },
   optionDesc: {
     fontSize: 11.5,

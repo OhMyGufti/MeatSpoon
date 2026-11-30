@@ -32,4 +32,5 @@ export interface MoodleSyncProps {
   onPrimarySubText?: string;
   autoOpenWebworkLogin?: boolean;
   onOpenWebworkLogin?: () => void;
+  appLanguage?: 'en' | 'he';
 }
