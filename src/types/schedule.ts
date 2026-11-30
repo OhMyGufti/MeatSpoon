@@ -86,6 +86,7 @@ export interface LocalBackupPayload {
   hiddenKeys: Record<string, boolean>;
   includedSpecialGroups: Record<string, boolean>;
   autoOpenMoodleLogin?: boolean;
+  autoOpenWebworkLogin?: boolean;
   moodleIcalUrl?: string;
   floatingFreeTime?: boolean;
   floatingMyTasks?: boolean;

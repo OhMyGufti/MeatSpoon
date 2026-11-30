@@ -252,6 +252,62 @@ const CORK_SPECKLES: {
   return { key: `ck-${idx}`, topPct, leftPct, w, h, color, rot };
 });
 
+// Pre-computed deterministic rough fibrous matte paper texture (fibers + micro-specks) for `papercuts` background
+const PAPER_BG_FIBERS: {
+  key: string;
+  topPct: number;
+  leftPct: number;
+  w: number;
+  h: number;
+  isLight: boolean;
+  alpha: number;
+  rot: string;
+}[] = Array.from({ length: 160 }, (_, idx) => {
+  const h1 = hashString(`paper-bg-f1-${idx}`);
+  const h2 = hashString(`paper-bg-f2-${idx}`);
+  const topPct = (h1 % 985) / 10;
+  const leftPct = (h2 % 970) / 10 + 1;
+  const isFiber = idx % 3 !== 0;
+  const w = isFiber ? 5 + (h1 % 11) : 1.5 + (h1 % 3);
+  const h = isFiber ? 1 : 1.5 + (h2 % 2);
+  const isLight = idx % 2 === 0;
+  const alpha = isFiber ? 0.08 + ((h1 % 7) / 100) : 0.1 + ((h2 % 8) / 100);
+  const rot = `${(h1 % 180) - 90}deg`;
+  return { key: `pbf-${idx}`, topPct, leftPct, w, h, isLight, alpha, rot };
+});
+
+// Pre-computed deterministic rough fibrous matte paper grain for `papercuts` event cards
+const PAPER_CARD_GRAIN: {
+  key: string;
+  topPct: number;
+  leftPct: number;
+  w: number;
+  h: number;
+  color: string;
+  rot: string;
+}[] = Array.from({ length: 36 }, (_, idx) => {
+  const h1 = hashString(`pcard-g1-${idx}`);
+  const h2 = hashString(`pcard-g2-${idx}`);
+  const topPct = 4 + (h1 % 90);
+  const leftPct = 3 + (h2 % 92);
+  const isFiber = idx % 2 === 0;
+  const w = isFiber ? 4 + (h1 % 8) : 1.5 + (h1 % 2);
+  const h = isFiber ? 1 : 1.5;
+  const variant = idx % 3;
+  const color =
+    variant === 0
+      ? 'rgba(0, 0, 0, 0.11)'
+      : variant === 1
+      ? 'rgba(255, 255, 255, 0.12)'
+      : 'rgba(30, 20, 10, 0.09)';
+  const rot = `${(h1 % 160) - 80}deg`;
+  return { key: `pcg-${idx}`, topPct, leftPct, w, h, color, rot };
+});
+
+// Inline SVG turbulence paper noise data-URI used on Web for tactile fibrous cardstock grain
+const WEB_PAPER_NOISE_BG_IMAGE =
+  'url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'120\' height=\'120\'><filter id=\'n\'><feTurbulence type=\'fractalNoise\' baseFrequency=\'0.85\' numOctaves=\'3\' stitchTiles=\'stitch\'/><feColorMatrix type=\'matrix\' values=\'0 0 0 0 0.15  0 0 0 0 0.13  0 0 0 0 0.11  0 0 0 0.11 0\'/></filter><rect width=\'120\' height=\'120\' filter=\'url(%23n)\'/></svg>")';
+
 /**
  * Renders the styled background layer behind the schedule grid according to `calendarSkin`.
  * Uses `pointerEvents="none"` so empty-slot taps and scrolling are never blocked.
@@ -466,7 +522,7 @@ export const SkinnedCalendarBackground: React.FC<SkinnedCalendarBackgroundProps>
     }
 
     if (skin === 'papercuts') {
-      // Matte layered cardstock background with subtle recessed paper frame border
+      // Matte layered craft cardstock background with rough fibrous paper grain texture
       const isDark = appTheme.isDark;
       return (
         <View
@@ -481,8 +537,31 @@ export const SkinnedCalendarBackground: React.FC<SkinnedCalendarBackgroundProps>
               borderLeftColor: isDark ? 'rgba(0,0,0,0.35)' : 'rgba(0,0,0,0.06)',
               overflow: 'hidden',
             },
+            Platform.OS === 'web' &&
+              ({
+                backgroundImage: WEB_PAPER_NOISE_BG_IMAGE,
+                backgroundRepeat: 'repeat',
+              } as any),
           ]}
-        />
+        >
+          {PAPER_BG_FIBERS.map((fb) => (
+            <View
+              key={fb.key}
+              style={{
+                position: 'absolute',
+                top: `${fb.topPct}%`,
+                left: `${fb.leftPct}%`,
+                width: fb.w,
+                height: fb.h,
+                borderRadius: 1,
+                backgroundColor: fb.isLight
+                  ? `rgba(255, 252, 245, ${isDark ? fb.alpha * 0.55 : fb.alpha * 1.35})`
+                  : `rgba(45, 35, 25, ${isDark ? fb.alpha * 1.4 : fb.alpha})`,
+                transform: [{ rotate: fb.rot }],
+              }}
+            />
+          ))}
+        </View>
       );
     }
 
@@ -625,16 +704,19 @@ export const SkinnedEventCard: React.FC<SkinnedEventCardProps> = ({
           borderRadius: 3,
           paddingHorizontal: 4,
           paddingVertical: 3,
-          borderWidth: 2.5,
-          borderTopColor: 'rgba(255,255,255,0.48)',
-          borderLeftColor: 'rgba(255,255,255,0.42)',
-          borderBottomColor: 'rgba(0,0,0,0.42)',
-          borderRightColor: 'rgba(0,0,0,0.36)',
-          shadowColor: '#000',
-          shadowOffset: { width: 0, height: 2 },
-          shadowOpacity: 0.28,
-          shadowRadius: 2,
-          elevation: 4,
+          borderTopWidth: 2.5,
+          borderLeftWidth: 2.5,
+          borderBottomWidth: 3,
+          borderRightWidth: 3,
+          borderTopColor: 'rgba(255,255,255,0.45)',
+          borderLeftColor: 'rgba(255,255,255,0.45)',
+          borderBottomColor: 'rgba(0,0,0,0.4)',
+          borderRightColor: 'rgba(0,0,0,0.4)',
+          shadowColor: '#000000',
+          shadowOffset: { width: 0, height: 3 },
+          shadowOpacity: 0.35,
+          shadowRadius: 3.5,
+          elevation: 6,
           overflow: 'hidden',
         };
 
@@ -675,19 +757,20 @@ export const SkinnedEventCard: React.FC<SkinnedEventCardProps> = ({
           borderRadius: 10,
           paddingHorizontal: 5,
           paddingVertical: 4,
-          borderTopWidth: 1.5,
+          // Matte craft cardstock edges: no shiny/glossy white top highlight
+          borderTopWidth: 1,
           borderLeftWidth: 1,
           borderRightWidth: 1,
-          borderBottomWidth: 2.5,
-          borderTopColor: 'rgba(255,255,255,0.52)',
-          borderLeftColor: 'rgba(255,255,255,0.28)',
-          borderRightColor: 'rgba(0,0,0,0.14)',
+          borderBottomWidth: 2,
+          borderTopColor: 'rgba(0,0,0,0.10)',
+          borderLeftColor: 'rgba(0,0,0,0.08)',
+          borderRightColor: 'rgba(0,0,0,0.18)',
           borderBottomColor: 'rgba(0,0,0,0.28)',
-          shadowColor: '#000',
-          shadowOffset: { width: 0, height: 4 },
-          shadowOpacity: 0.28,
-          shadowRadius: 6,
-          elevation: 6,
+          shadowColor: '#000000',
+          shadowOffset: { width: 0, height: 8 },
+          shadowOpacity: 0.45,
+          shadowRadius: 12,
+          elevation: 12,
           overflow: 'hidden',
         };
 
@@ -762,22 +845,38 @@ export const SkinnedEventCard: React.FC<SkinnedEventCardProps> = ({
         />
       )}
 
-      {/* PAPERCUTS SKIN: Multi-layer Stacked Cut Paper Backing Shadow */}
+      {/* PAPERCUTS SKIN: Deeper Multi-layer Elevated Cut Paper Drop Shadow */}
       {skin === 'papercuts' && (
-        <View
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            top: 3,
-            left: 2.5,
-            right: 1,
-            bottom: 0,
-            backgroundColor: isDarkTheme
-              ? 'rgba(0,0,0,0.48)'
-              : 'rgba(60, 52, 42, 0.22)',
-            borderRadius: 10,
-          }}
-        />
+        <>
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              top: 5,
+              left: 3,
+              right: -1,
+              bottom: -3,
+              backgroundColor: isDarkTheme
+                ? 'rgba(0,0,0,0.42)'
+                : 'rgba(35, 28, 20, 0.19)',
+              borderRadius: 11,
+            }}
+          />
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              top: 3,
+              left: 2,
+              right: 0,
+              bottom: -1,
+              backgroundColor: isDarkTheme
+                ? 'rgba(0,0,0,0.58)'
+                : 'rgba(45, 38, 28, 0.30)',
+              borderRadius: 10,
+            }}
+          />
+        </>
       )}
 
       <View style={[getInnerCardStyle(), highlightOverrideStyle]}>
@@ -871,55 +970,30 @@ export const SkinnedEventCard: React.FC<SkinnedEventCardProps> = ({
           </View>
         )}
 
-        {/* SKIN 2 OVERLAY: LEGO BRICK (3D Circular Studs Grid with Top-Left Highlight & Bottom-Right Shadow) */}
+        {/* SKIN 2 OVERLAY: LEGO SMOOTH 3D PLASTIC TILE (No studs on event cards, smooth plastic sheen) */}
         {skin === 'lego' && (
           <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-            {/* Plastic top gloss sheen */}
+            {/* Subtle smooth plastic surface sheen */}
             <View
               style={{
                 position: 'absolute',
                 top: 0,
                 left: 0,
                 right: 0,
-                height: 6,
-                backgroundColor: 'rgba(255,255,255,0.12)',
+                height: 9,
+                backgroundColor: 'rgba(255,255,255,0.10)',
               }}
             />
-            {/* Grid of 3D circular Lego studs */}
-            {[6, 24, 42, 60, 78].map((rowTop) =>
-              rowTop + 12 <= cardHeight ? (
-                <View
-                  key={`stud-row-${rowTop}`}
-                  style={{
-                    position: 'absolute',
-                    top: rowTop,
-                    left: 4,
-                    right: 4,
-                    height: 13,
-                    flexDirection: 'row',
-                    justifyContent: 'space-around',
-                    alignItems: 'center',
-                  }}
-                >
-                  {[0, 1, 2].map((colIdx) => (
-                    <View
-                      key={`stud-${rowTop}-${colIdx}`}
-                      style={{
-                        width: 11,
-                        height: 11,
-                        borderRadius: 5.5,
-                        backgroundColor: 'rgba(255,255,255,0.06)',
-                        borderWidth: 1.5,
-                        borderTopColor: 'rgba(255,255,255,0.42)',
-                        borderLeftColor: 'rgba(255,255,255,0.42)',
-                        borderBottomColor: 'rgba(0,0,0,0.34)',
-                        borderRightColor: 'rgba(0,0,0,0.34)',
-                      }}
-                    />
-                  ))}
-                </View>
-              ) : null
-            )}
+            <View
+              style={{
+                position: 'absolute',
+                bottom: 0,
+                left: 0,
+                right: 0,
+                height: 4,
+                backgroundColor: 'rgba(0,0,0,0.08)',
+              }}
+            />
           </View>
         )}
 
@@ -996,31 +1070,34 @@ export const SkinnedEventCard: React.FC<SkinnedEventCardProps> = ({
           </View>
         )}
 
-        {/* SKIN 5 OVERLAY: PAPERCUTS (Matte Cardstock Inner Edge Highlight & Paper Grain Sheen) */}
+        {/* SKIN 5 OVERLAY: PAPERCUTS (Rough Fibrous Matte Craft Cardstock Texture — No Glossy Top Edge) */}
         {skin === 'papercuts' && (
-          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-            {/* Crisp inner top-left paper cut bevel highlight */}
-            <View
-              style={{
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                right: 0,
-                height: 10,
-                backgroundColor: 'rgba(255,255,255,0.09)',
-              }}
-            />
-            {/* Subtle bottom cardstock shadow gradient band */}
-            <View
-              style={{
-                position: 'absolute',
-                bottom: 0,
-                left: 0,
-                right: 0,
-                height: 5,
-                backgroundColor: 'rgba(0,0,0,0.08)',
-              }}
-            />
+          <View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              Platform.OS === 'web' &&
+                ({
+                  backgroundImage: WEB_PAPER_NOISE_BG_IMAGE,
+                  backgroundRepeat: 'repeat',
+                } as any),
+            ]}
+          >
+            {PAPER_CARD_GRAIN.map((gr) => (
+              <View
+                key={gr.key}
+                style={{
+                  position: 'absolute',
+                  top: `${gr.topPct}%`,
+                  left: `${gr.leftPct}%`,
+                  width: gr.w,
+                  height: gr.h,
+                  borderRadius: 1,
+                  backgroundColor: gr.color,
+                  transform: [{ rotate: gr.rot }],
+                }}
+              />
+            ))}
           </View>
         )}
 
@@ -1136,25 +1213,35 @@ export const CalendarSkinPreviewChip: React.FC<{
               },
             ]}
           >
+            {/* Baseplate studs behind smooth 3D Lego tile */}
+            <View
+              style={[
+                styles.miniLegoStud,
+                { position: 'absolute', top: 2, left: 3 },
+              ]}
+            />
+            <View
+              style={[
+                styles.miniLegoStud,
+                { position: 'absolute', bottom: 2, right: 3 },
+              ]}
+            />
             <View
               style={{
-                width: 26,
-                height: 16,
+                width: 24,
+                height: 15,
                 backgroundColor: sampleColor,
-                borderRadius: 2,
-                borderWidth: 1.5,
-                borderTopColor: 'rgba(255,255,255,0.55)',
-                borderLeftColor: 'rgba(255,255,255,0.55)',
-                borderBottomColor: 'rgba(0,0,0,0.4)',
-                borderRightColor: 'rgba(0,0,0,0.4)',
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'space-evenly',
+                borderRadius: 2.5,
+                borderTopWidth: 2,
+                borderLeftWidth: 2,
+                borderBottomWidth: 2.5,
+                borderRightWidth: 2.5,
+                borderTopColor: 'rgba(255,255,255,0.52)',
+                borderLeftColor: 'rgba(255,255,255,0.52)',
+                borderBottomColor: 'rgba(0,0,0,0.42)',
+                borderRightColor: 'rgba(0,0,0,0.42)',
               }}
-            >
-              <View style={styles.miniLegoStud} />
-              <View style={styles.miniLegoStud} />
-            </View>
+            />
           </View>
         );
 
@@ -1272,23 +1359,34 @@ export const CalendarSkinPreviewChip: React.FC<{
               },
             ]}
           >
-            <View
-              style={{
-                width: 25,
-                height: 15,
-                backgroundColor: sampleColor,
-                borderRadius: 6,
-                borderTopWidth: 1.5,
-                borderTopColor: 'rgba(255,255,255,0.65)',
-                borderBottomWidth: 2,
-                borderBottomColor: 'rgba(0,0,0,0.3)',
-                shadowColor: '#000',
-                shadowOffset: { width: 0, height: 2 },
-                shadowOpacity: 0.3,
-                shadowRadius: 3,
-                elevation: 4,
-              }}
-            />
+            <View style={{ position: 'relative' }}>
+              <View
+                style={{
+                  position: 'absolute',
+                  top: 2.5,
+                  left: 1.5,
+                  width: 25,
+                  height: 15,
+                  backgroundColor: 'rgba(0,0,0,0.34)',
+                  borderRadius: 6,
+                }}
+              />
+              <View
+                style={{
+                  width: 25,
+                  height: 15,
+                  backgroundColor: sampleColor,
+                  borderRadius: 6,
+                  borderWidth: 1,
+                  borderColor: 'rgba(0,0,0,0.18)',
+                  shadowColor: '#000',
+                  shadowOffset: { width: 0, height: 3 },
+                  shadowOpacity: 0.4,
+                  shadowRadius: 4,
+                  elevation: 6,
+                }}
+              />
+            </View>
           </View>
         );
 

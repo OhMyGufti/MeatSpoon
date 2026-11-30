@@ -5,10 +5,12 @@ import {
   Modal,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import * as DocumentPicker from 'expo-document-picker';
 import {
   WebView,
   WebViewMessageEvent,
@@ -30,9 +32,11 @@ import { useMenuBackHandler } from '../hooks/useMenuBackHandler';
 
 /**
  * Native (Android / iOS APK) Moodle Sync component.
- * Uses an in-app `react-native-webview` modal for interactive Technion SSO login +
- * automated calendar extraction, plus a hidden 0x0 background WebView on mount.
- * Formats, merges, and persists tasks to AsyncStorage identically to MoodleSync.web.tsx.
+ * - In `mode="settings"`, renders the 3 Moodle connection options inside the Moodle Sync popup:
+ *   1. Direct Moodle Login (opens the in-app WebView SSO login & auto-extractor)
+ *   2. Moodle iCal URL Link (input field + sync button)
+ *   3. Upload .ics File (via expo-document-picker)
+ * - In `mode="runtime"`, renders the interactive WebView modal + silent 0x0 background sync on mount.
  */
 export default function MoodleSync({
   mode,
@@ -46,6 +50,7 @@ export default function MoodleSync({
   includedSpecialGroups,
   autoOpenMoodleLogin,
   moodleIcalUrl,
+  onChangeMoodleIcalUrl,
   isHydratingStorage,
   modalVisible,
   onChangeModalVisible,
@@ -56,13 +61,19 @@ export default function MoodleSync({
   primaryHeaderBg = '#111827',
   onPrimaryText = '#F9FAFB',
   onPrimarySubText = '#9CA3AF',
+  autoOpenWebworkLogin = false,
+  onOpenWebworkLogin,
 }: MoodleSyncProps) {
   const [moodleCurrentUrl, setMoodleCurrentUrl] = useState(MOODLE_LOGIN_URL);
   const [moodleSyncing, setMoodleSyncing] = useState(false);
+  const [icalBusy, setIcalBusy] = useState(false);
   const moodleWebViewRef = useRef<WebView<{}> | null>(null);
 
   const autoOpenMoodleLoginRef = useRef<boolean>(autoOpenMoodleLogin);
   autoOpenMoodleLoginRef.current = autoOpenMoodleLogin;
+
+  const autoOpenWebworkLoginRef = useRef<boolean>(autoOpenWebworkLogin);
+  autoOpenWebworkLoginRef.current = autoOpenWebworkLogin;
 
   const [bgMoodleSyncActive, setBgMoodleSyncActive] = useState(true);
   const bgMoodleWebViewRef = useRef<WebView<{}> | null>(null);
@@ -78,25 +89,6 @@ export default function MoodleSync({
       setMoodleCurrentUrl(MOODLE_LOGIN_URL);
     }
   }, [modalVisible]);
-
-  if (mode === 'settings') {
-    const rowBorderColor = isDark ? '#1F2536' : '#E2E8F0';
-    const textPrimary = isDark ? '#F9FAFB' : '#111827';
-    return (
-      <TouchableOpacity
-        style={[styles.optionRow, { borderBottomColor: rowBorderColor }]}
-        onPress={() => {
-          onCloseSettings();
-          onChangeModalVisible(true);
-        }}
-      >
-        <Text style={[styles.optionText, { color: textPrimary }]}>
-          🎓 Sync Moodle
-        </Text>
-        <Text style={styles.optionChevron}>›</Text>
-      </TouchableOpacity>
-    );
-  }
 
   const buildStateSnapshot = (): PersistedStateSnapshot => ({
     events,
@@ -132,6 +124,239 @@ export default function MoodleSync({
     };
   };
 
+  const importAndPersistIcsText = async (
+    icsText: string,
+    source: 'url' | 'file'
+  ): Promise<boolean> => {
+    if (!icsText || !icsText.includes('BEGIN:VCALENDAR')) {
+      onShowToast(
+        source === 'file'
+          ? 'Invalid .ics file. Please export your Moodle calendar (.ics) and try again.'
+          : 'Invalid Moodle iCal response. Verify your Moodle iCal Export URL.',
+        'warning'
+      );
+      return false;
+    }
+
+    const { totalCount, newlyAddedCount } =
+      await persistAndMergeMoodlePayload(icsText);
+    if (totalCount === 0) {
+      onShowToast(
+        source === 'file'
+          ? 'Moodle .ics imported: 0 upcoming tasks found in file.'
+          : 'Moodle sync complete: 0 upcoming tasks found in iCal feed.',
+        'success'
+      );
+      return true;
+    }
+
+    onShowToast(
+      `Synced ${totalCount} Moodle task(s) (${newlyAddedCount} new added).`,
+      'success'
+    );
+    return true;
+  };
+
+  const handleNativeIcalUrlSync = async () => {
+    const trimmedUrl = moodleIcalUrl.trim();
+    if (!trimmedUrl) {
+      onShowToast('Please paste your Moodle iCal Export URL first.', 'warning');
+      return;
+    }
+    if (!/^https?:\/\//i.test(trimmedUrl)) {
+      onShowToast(
+        'Please enter a valid http/https Moodle iCal Export URL.',
+        'warning'
+      );
+      return;
+    }
+    if (icalBusy) return;
+
+    setIcalBusy(true);
+    try {
+      let icsText = '';
+      try {
+        const directRes = await fetch(trimmedUrl);
+        if (directRes.ok) {
+          icsText = await directRes.text();
+        }
+      } catch {
+        // Fallback to proxy if direct fetch fails
+      }
+
+      if (!icsText || !icsText.includes('BEGIN:VCALENDAR')) {
+        const proxyUrl = `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(
+          trimmedUrl
+        )}`;
+        const proxyRes = await fetch(proxyUrl);
+        if (!proxyRes.ok) {
+          throw new Error(`Request failed with status ${proxyRes.status}`);
+        }
+        icsText = await proxyRes.text();
+      }
+
+      const ok = await importAndPersistIcsText(icsText, 'url');
+      if (ok) {
+        onCloseSettings();
+      }
+    } catch (err: any) {
+      console.warn('Native Moodle iCal URL sync error:', err);
+      onShowToast(
+        err?.message || 'Failed to sync Moodle iCal Export URL.',
+        'warning'
+      );
+    } finally {
+      setIcalBusy(false);
+    }
+  };
+
+  const handleNativeUploadIcsFile = async () => {
+    if (icalBusy) return;
+
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: '*/*',
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+
+      if (result.canceled || !result.assets || result.assets.length === 0) {
+        return;
+      }
+
+      setIcalBusy(true);
+      const asset = result.assets[0];
+      let icsText = '';
+
+      if (asset.file && typeof asset.file.text === 'function') {
+        icsText = await asset.file.text();
+      } else if (asset.uri) {
+        const fileResponse = await fetch(asset.uri);
+        icsText = await fileResponse.text();
+      }
+
+      const ok = await importAndPersistIcsText(icsText, 'file');
+      if (ok) {
+        onCloseSettings();
+      }
+    } catch (err: any) {
+      console.warn('Native .ics upload error:', err);
+      onShowToast(
+        err?.message || 'Failed to read selected .ics file.',
+        'warning'
+      );
+    } finally {
+      setIcalBusy(false);
+    }
+  };
+
+  if (mode === 'settings') {
+    const cardBg = isDark ? '#11141E' : '#F8FAFC';
+    const borderCol = isDark ? '#2E3548' : '#CBD5E1';
+    const inputBg = isDark ? '#1E2434' : '#FFFFFF';
+    const textPrimary = isDark ? '#F9FAFB' : '#111827';
+    const textSecondary = isDark ? '#9CA3AF' : '#64748B';
+
+    return (
+      <View style={styles.optionsList}>
+        {/* Option 1: Direct Moodle Login (APK / Native) */}
+        <View
+          style={[
+            styles.optionCard,
+            { backgroundColor: cardBg, borderColor: borderCol },
+          ]}
+        >
+          <Text style={[styles.optionTitle, { color: textPrimary }]}>
+            1. Direct Moodle Login
+          </Text>
+          <Text style={[styles.optionDesc, { color: textSecondary }]}>
+            Sign in directly to Technion Moodle & extract upcoming assignments
+          </Text>
+          <TouchableOpacity
+            activeOpacity={0.8}
+            style={styles.primaryBtn}
+            onPress={() => {
+              onCloseSettings();
+              onChangeModalVisible(true);
+            }}
+          >
+            <Text style={styles.primaryBtnText}>
+              🎓 Connect via Moodle Login
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Option 2: Moodle iCal Export URL */}
+        <View
+          style={[
+            styles.optionCard,
+            { backgroundColor: cardBg, borderColor: borderCol },
+          ]}
+        >
+          <Text style={[styles.optionTitle, { color: textPrimary }]}>
+            2. Moodle iCal URL Link
+          </Text>
+          <Text style={[styles.optionDesc, { color: textSecondary }]}>
+            Paste your Moodle Calendar Export URL to sync assignments
+          </Text>
+          <TextInput
+            style={[
+              styles.urlInput,
+              {
+                backgroundColor: inputBg,
+                color: textPrimary,
+                borderColor: borderCol,
+              },
+            ]}
+            value={moodleIcalUrl}
+            onChangeText={onChangeMoodleIcalUrl}
+            placeholder="https://moodle.technion.ac.il/calendar/export_execute.php?..."
+            placeholderTextColor="#6B7280"
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            selectTextOnFocus
+          />
+          <TouchableOpacity
+            activeOpacity={0.8}
+            style={styles.primaryBtn}
+            disabled={icalBusy}
+            onPress={handleNativeIcalUrlSync}
+          >
+            <Text style={styles.primaryBtnText}>
+              {icalBusy ? '⏳ Syncing iCal URL...' : '🔗 Sync iCal Link'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Option 3: Upload .ics File */}
+        <View
+          style={[
+            styles.optionCard,
+            { backgroundColor: cardBg, borderColor: borderCol },
+          ]}
+        >
+          <Text style={[styles.optionTitle, { color: textPrimary }]}>
+            3. Upload .ics File
+          </Text>
+          <Text style={[styles.optionDesc, { color: textSecondary }]}>
+            Import a downloaded Moodle calendar (.ics) file from your device
+          </Text>
+          <TouchableOpacity
+            activeOpacity={0.8}
+            style={styles.secondaryBtn}
+            disabled={icalBusy}
+            onPress={handleNativeUploadIcsFile}
+          >
+            <Text style={styles.secondaryBtnText}>
+              {icalBusy ? '⏳ Importing .ics...' : '📂 Upload .ics File'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  }
+
   // Interactive WebView Moodle Task Sync Handlers
   const handleMoodleNavigationStateChange = (navState: WebViewNavigation) => {
     const url = navState.url || '';
@@ -159,7 +384,6 @@ export default function MoodleSync({
       parsedMsg = null;
     }
 
-    // Ignore or reset syncing state if the user is not yet logged in on the current page
     if (!parsedMsg || parsedMsg.type === 'MOODLE_NOT_LOGGED_IN') {
       setMoodleSyncing(false);
       return;
@@ -212,15 +436,16 @@ export default function MoodleSync({
     );
   };
 
-  // Silent Background Moodle Sync Handlers (runs on mount without blocking UI)
+  // Silent Background Moodle/SSO Sync Handlers (runs on mount without blocking UI)
   const triggerBgMoodleExpiredNotice = () => {
     if (bgMoodleHandledRef.current) return;
     bgMoodleHandledRef.current = true;
     setBgMoodleSyncActive(false);
 
     if (autoOpenMoodleLoginRef.current) {
-      // Automatically open the Moodle WebView modal so the user can authenticate via native OS Password Manager
       onChangeModalVisible(true);
+    } else if (autoOpenWebworkLoginRef.current && onOpenWebworkLogin) {
+      onOpenWebworkLogin();
     } else {
       onShowToast(
         'פג תוקף החיבור למודל. יש להתחבר מחדש דרך ההגדרות.',
@@ -234,7 +459,6 @@ export default function MoodleSync({
     const url = navState.url || '';
     if (!url) return;
 
-    // Detect redirect to Moodle login page or SSO (session cookie expired)
     if (isMoodleLoginRedirectUrl(url)) {
       triggerBgMoodleExpiredNotice();
       return;
@@ -386,23 +610,59 @@ export default function MoodleSync({
 }
 
 const styles = StyleSheet.create({
-  optionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 13,
-    borderBottomWidth: 1,
-    borderBottomColor: '#1F2937',
+  optionsList: {
+    gap: 10,
   },
-  optionText: {
-    color: '#F9FAFB',
-    fontSize: 15,
+  optionCard: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    gap: 6,
+  },
+  optionTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  optionDesc: {
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+  urlInput: {
+    borderRadius: 8,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontSize: 12.5,
+    marginTop: 2,
+  },
+  primaryBtn: {
+    marginTop: 4,
+    backgroundColor: '#2563EB',
+    borderRadius: 8,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
     fontWeight: '700',
   },
-  optionChevron: {
-    color: '#6B7280',
-    fontSize: 18,
+  secondaryBtn: {
+    marginTop: 4,
+    backgroundColor: '#1E3A8A',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#3B82F6',
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryBtnText: {
+    color: '#EFF6FF',
+    fontSize: 13,
     fontWeight: '700',
   },
   moodleModalContainer: {
@@ -449,7 +709,7 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   btnText: {
-    color: '#fff',
+    color: '#FFFFFF',
     fontWeight: '700',
     fontSize: 11,
   },
@@ -462,8 +722,6 @@ const styles = StyleSheet.create({
     position: 'absolute',
     width: 0,
     height: 0,
-    left: -9999,
-    top: -9999,
     opacity: 0,
     overflow: 'hidden',
   },

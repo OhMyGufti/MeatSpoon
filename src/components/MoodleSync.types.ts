@@ -30,4 +30,6 @@ export interface MoodleSyncProps {
   primaryHeaderBg?: string;
   onPrimaryText?: string;
   onPrimarySubText?: string;
+  autoOpenWebworkLogin?: boolean;
+  onOpenWebworkLogin?: () => void;
 }

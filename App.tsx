@@ -95,6 +95,7 @@ import {
   WEBWORK_INJECTED_SYNC_SCRIPT,
   WEBWORK_MOODLE_NAVIGATION_HELPER_SCRIPT,
   isWebworkAuthenticatedUrl,
+  isWebworkLoginRedirectUrl,
   parseWebworkSyncPayload,
 } from './src/services/webworkSync';
 import {
@@ -529,7 +530,19 @@ export default function App() {
   const [spoonMenuVisible, setSpoonMenuVisible] = useState(false);
   const [settingsModalVisible, setSettingsModalVisible] = useState(false);
   const [moodleModalVisible, setMoodleModalVisible] = useState(false);
+  const [moodleOptionsModalVisible, setMoodleOptionsModalVisible] =
+    useState(false);
+  const [primaryColorModalVisible, setPrimaryColorModalVisible] =
+    useState(false);
+  const [customPaletteModalVisible, setCustomPaletteModalVisible] =
+    useState(false);
+  const [calendarSkinModalVisible, setCalendarSkinModalVisible] =
+    useState(false);
+  const [legacyBackupModalVisible, setLegacyBackupModalVisible] =
+    useState(false);
   const [autoOpenMoodleLogin, setAutoOpenMoodleLogin] = useState<boolean>(true);
+  const [autoOpenWebworkLogin, setAutoOpenWebworkLogin] =
+    useState<boolean>(true);
   const [moodleIcalUrl, setMoodleIcalUrl] = useState<string>('');
   const [floatingFreeTime, setFloatingFreeTime] = useState<boolean>(false);
   const [floatingMyTasks, setFloatingMyTasks] = useState<boolean>(false);
@@ -646,6 +659,21 @@ export default function App() {
   useMenuBackHandler(backupModalVisible, () => setBackupModalVisible(false));
   useMenuBackHandler(aboutModalVisible, () => setAboutModalVisible(false));
   useMenuBackHandler(webworkModalVisible, () => setWebworkModalVisible(false));
+  useMenuBackHandler(primaryColorModalVisible, () =>
+    setPrimaryColorModalVisible(false)
+  );
+  useMenuBackHandler(customPaletteModalVisible, () =>
+    setCustomPaletteModalVisible(false)
+  );
+  useMenuBackHandler(calendarSkinModalVisible, () =>
+    setCalendarSkinModalVisible(false)
+  );
+  useMenuBackHandler(moodleOptionsModalVisible, () =>
+    setMoodleOptionsModalVisible(false)
+  );
+  useMenuBackHandler(legacyBackupModalVisible, () =>
+    setLegacyBackupModalVisible(false)
+  );
 
   // Web/PWA Pinch-to-Zoom guard: prevents browser page zoom while keeping calendar pinch-scaling smooth
   useCalendarWebPinchGuard({
@@ -1182,6 +1210,9 @@ export default function App() {
           if (typeof parsed.autoOpenMoodleLogin === 'boolean') {
             setAutoOpenMoodleLogin(parsed.autoOpenMoodleLogin);
           }
+          if (typeof parsed.autoOpenWebworkLogin === 'boolean') {
+            setAutoOpenWebworkLogin(parsed.autoOpenWebworkLogin);
+          }
           if (typeof parsed.moodleIcalUrl === 'string') {
             setMoodleIcalUrl(parsed.moodleIcalUrl);
           }
@@ -1303,6 +1334,7 @@ export default function App() {
     hiddenKeys,
     includedSpecialGroups,
     autoOpenMoodleLogin,
+    autoOpenWebworkLogin,
     moodleIcalUrl,
     floatingFreeTime,
     floatingMyTasks,
@@ -1348,6 +1380,7 @@ export default function App() {
     hiddenKeys,
     includedSpecialGroups,
     autoOpenMoodleLogin,
+    autoOpenWebworkLogin,
     moodleIcalUrl,
     floatingFreeTime,
     floatingMyTasks,
@@ -2108,18 +2141,59 @@ export default function App() {
     hiddenKeys,
     includedSpecialGroups,
     autoOpenMoodleLogin,
+    autoOpenWebworkLogin,
     moodleIcalUrl,
     onChangeMoodleIcalUrl: setMoodleIcalUrl,
     isHydratingStorage,
     modalVisible: moodleModalVisible,
     onChangeModalVisible: setMoodleModalVisible,
-    onCloseSettings: () => setSettingsModalVisible(false),
+    onCloseSettings: () => {
+      setMoodleOptionsModalVisible(false);
+      setSettingsModalVisible(false);
+    },
     onTasksSynced: handleMoodleTasksSynced,
     onShowToast: showToastNotification,
     isDark: appTheme.isDark,
     primaryHeaderBg: appTheme.primaryHeaderBg,
     onPrimaryText: appTheme.onPrimaryText,
     onPrimarySubText: appTheme.onPrimarySubText,
+    onOpenWebworkLogin: () => {
+      if (Platform.OS !== 'web') {
+        setWebworkSyncing(false);
+        setWebworkCurrentUrl(WEBWORK_LOGIN_URL);
+        setWebworkModalVisible(true);
+      }
+    },
+  };
+
+  // Silent background WebWork session expiration check on Android when user has WebWork tasks
+  const [bgWebworkCheckActive, setBgWebworkCheckActive] = useState(true);
+  const bgWebworkHandledRef = useRef(false);
+  const firstWebworkTaskUrl = useMemo(() => {
+    const wwTask = tasks.find(
+      (t) =>
+        t.source === 'Webwork' &&
+        typeof t.url === 'string' &&
+        isWebworkAuthenticatedUrl(t.url)
+    );
+    return wwTask?.url || null;
+  }, [tasks]);
+
+  const triggerBgWebworkExpiredNotice = () => {
+    if (bgWebworkHandledRef.current) return;
+    bgWebworkHandledRef.current = true;
+    setBgWebworkCheckActive(false);
+
+    if (autoOpenWebworkLogin) {
+      setWebworkSyncing(false);
+      setWebworkCurrentUrl(WEBWORK_LOGIN_URL);
+      setWebworkModalVisible(true);
+    } else {
+      showToastNotification(
+        'פג תוקף החיבור ל-WebWork. יש להתחבר מחדש דרך ההגדרות.',
+        'warning'
+      );
+    }
   };
 
   // WebView Webwork Task Sync Handlers (Moodle SSO -> Course -> Webwork Domain)
@@ -2272,6 +2346,10 @@ export default function App() {
       typeof parsed.autoOpenMoodleLogin === 'boolean'
         ? parsed.autoOpenMoodleLogin
         : autoOpenMoodleLogin;
+    const nextAutoOpenWebwork =
+      typeof parsed.autoOpenWebworkLogin === 'boolean'
+        ? parsed.autoOpenWebworkLogin
+        : autoOpenWebworkLogin;
     const nextMoodleIcalUrl =
       typeof parsed.moodleIcalUrl === 'string'
         ? parsed.moodleIcalUrl
@@ -2419,6 +2497,7 @@ export default function App() {
     setHiddenKeys(nextHiddenKeys);
     setIncludedSpecialGroups(nextSpecialGroups);
     setAutoOpenMoodleLogin(nextAutoOpenMoodle);
+    setAutoOpenWebworkLogin(nextAutoOpenWebwork);
     setMoodleIcalUrl(nextMoodleIcalUrl);
     setFloatingFreeTime(nextFloatingFreeTime);
     setFloatingMyTasks(nextFloatingMyTasks);
@@ -2455,6 +2534,7 @@ export default function App() {
       hiddenKeys: nextHiddenKeys,
       includedSpecialGroups: nextSpecialGroups,
       autoOpenMoodleLogin: nextAutoOpenMoodle,
+      autoOpenWebworkLogin: nextAutoOpenWebwork,
       moodleIcalUrl: nextMoodleIcalUrl,
       floatingFreeTime: nextFloatingFreeTime,
       floatingMyTasks: nextFloatingMyTasks,
@@ -2589,6 +2669,7 @@ export default function App() {
     hiddenKeys,
     includedSpecialGroups,
     autoOpenMoodleLogin,
+    autoOpenWebworkLogin,
     moodleIcalUrl,
     floatingFreeTime,
     floatingMyTasks,
@@ -3649,12 +3730,12 @@ export default function App() {
               </View>
 
               <ScrollView
-                style={{ maxHeight: 420 }}
+                style={{ maxHeight: 440 }}
                 showsVerticalScrollIndicator={false}
               >
-                {/* SECTION 0: ACCOUNT & CLOUD SYNC */}
+                {/* SECTION 1: ACCOUNT & CLOUD SYNC */}
                 <Text style={styles.settingsSectionLabel}>
-                  ACCOUNT & CLOUD SYNC
+                  Account & Cloud Sync
                 </Text>
                 <View style={styles.settingsGroupBox}>
                   {currentUser ? (
@@ -3762,212 +3843,95 @@ export default function App() {
                   )}
                 </View>
 
-                {/* SECTION 1: ACADEMIC SYNC */}
-                <Text style={styles.settingsSectionLabel}>
-                  ACADEMIC ASSIGNMENTS SYNC
-                </Text>
+                {/* SECTION 2: APPEARANCE */}
+                <Text style={styles.settingsSectionLabel}>Appearance</Text>
                 <View style={styles.settingsGroupBox}>
-                  <MoodleSync mode="settings" {...moodleSyncSharedProps} />
-
-                  <TouchableOpacity
-                    style={styles.settingsOptionRow}
-                    onPress={() => {
-                      if (Platform.OS === 'web') {
-                        showToastNotification('Work in progress', 'warning');
-                        return;
-                      }
-                      setSettingsModalVisible(false);
-                      setWebworkSyncing(false);
-                      setWebworkCurrentUrl(WEBWORK_LOGIN_URL);
-                      setWebworkModalVisible(true);
-                    }}
-                  >
-                    <Text
-                      style={[
-                        styles.settingsOptionText,
-                        Platform.OS === 'web' && styles.settingsDisabledOptionText,
-                      ]}
+                  {/* 1. App Theme Mode: Single 3-Way Cycling Button/Switch (Light -> Dark -> System -> Light) */}
+                  <View style={styles.settingsOptionRow}>
+                    <View style={{ flex: 1, marginRight: 10 }}>
+                      <Text style={styles.settingsOptionText}>
+                        🌓 App Theme Mode
+                      </Text>
+                      <Text style={styles.settingsPaletteSubText}>
+                        {themeMode === 'system'
+                          ? `System (${appTheme.isDark ? 'Dark' : 'Light'})`
+                          : themeMode === 'dark'
+                          ? 'Dark surfaces'
+                          : 'Light surfaces'}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      style={styles.settingsThemeCycleBtn}
+                      onPress={() => {
+                        const nextMode: ThemeMode =
+                          themeMode === 'light'
+                            ? 'dark'
+                            : themeMode === 'dark'
+                            ? 'system'
+                            : 'light';
+                        setThemeMode(nextMode);
+                      }}
                     >
-                      {Platform.OS === 'web' ? '💻 בעבודה' : '💻 Sync Webwork'}
-                    </Text>
-                    <Text style={styles.settingsOptionChevron}>›</Text>
-                  </TouchableOpacity>
+                      <Text style={styles.settingsThemeCycleBtnText}>
+                        {
+                          THEME_MODE_OPTIONS.find((o) => o.id === themeMode)
+                            ?.icon
+                        }{' '}
+                        {
+                          THEME_MODE_OPTIONS.find((o) => o.id === themeMode)
+                            ?.label
+                        }
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
 
-                  <View
-                    style={[
-                      styles.settingsOptionRow,
-                      styles.settingsOptionRowLast,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.settingsOptionText,
-                        styles.settingsToggleLabelText,
-                      ]}
+                  {/* 2. Three Compact Buttons in One Row: Primary Color | Custom Palette | Calendar Skin */}
+                  <View style={styles.settingsCompactRowContainer}>
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      style={styles.settingsCompactThirdBtn}
+                      onPress={() => setPrimaryColorModalVisible(true)}
                     >
-                      פתח מסך התחברות אוטומטית כשהחיבור למודל פג
-                    </Text>
-                    <Switch
-                      value={autoOpenMoodleLogin}
-                      onValueChange={setAutoOpenMoodleLogin}
-                      trackColor={{ false: '#374151', true: '#2563EB' }}
-                      thumbColor={autoOpenMoodleLogin ? '#FFFFFF' : '#9CA3AF'}
-                    />
+                      <Text
+                        style={styles.settingsCompactBtnText}
+                        numberOfLines={1}
+                      >
+                        🎨 Primary Color
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      style={styles.settingsCompactThirdBtn}
+                      onPress={() => setCustomPaletteModalVisible(true)}
+                    >
+                      <Text
+                        style={styles.settingsCompactBtnText}
+                        numberOfLines={1}
+                      >
+                        🎨 Custom Palette
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      style={styles.settingsCompactThirdBtn}
+                      onPress={() => setCalendarSkinModalVisible(true)}
+                    >
+                      <Text
+                        style={styles.settingsCompactBtnText}
+                        numberOfLines={1}
+                      >
+                        🖼️ Calendar Skin
+                      </Text>
+                    </TouchableOpacity>
                   </View>
                 </View>
 
-                {/* SECTION 2: INTERFACE & CUSTOM PALETTE */}
-                <Text style={styles.settingsSectionLabel}>
-                  INTERFACE & APPEARANCE
-                </Text>
+                {/* SECTION 3: INTERFACE */}
+                <Text style={styles.settingsSectionLabel}>Interface</Text>
                 <View style={styles.settingsGroupBox}>
-                  {/* Feature: App Theme Mode (Light | Dark | System) */}
-                  <View style={styles.settingsDurationContainer}>
-                    <View style={styles.settingsPaletteHeaderRow}>
-                      <View style={{ flex: 1, marginRight: 8 }}>
-                        <Text style={styles.settingsOptionText}>
-                          🌓 App Theme Mode
-                        </Text>
-                        <Text style={styles.settingsPaletteSubText}>
-                          {themeMode === 'system'
-                            ? `System default (currently ${
-                                appTheme.isDark ? 'Dark' : 'Light'
-                              })`
-                            : themeMode === 'dark'
-                            ? 'Dark calendar grid & surfaces'
-                            : 'Light calendar grid & surfaces'}
-                        </Text>
-                      </View>
-                    </View>
-                    <View style={styles.settingsThemeModeRow}>
-                      {THEME_MODE_OPTIONS.map((opt) => {
-                        const isSelected = themeMode === opt.id;
-                        return (
-                          <TouchableOpacity
-                            key={`theme-mode-${opt.id}`}
-                            activeOpacity={0.8}
-                            style={[
-                              styles.settingsThemeModeBtn,
-                              isSelected && styles.settingsThemeModeBtnActive,
-                            ]}
-                            onPress={() => setThemeMode(opt.id)}
-                          >
-                            <Text
-                              style={[
-                                styles.settingsThemeModeBtnText,
-                                isSelected &&
-                                  styles.settingsThemeModeBtnTextActive,
-                              ]}
-                            >
-                              {opt.icon} {opt.label}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
-                  </View>
-
-                  {/* Feature: Primary App Color (Uses the exact same BaseColorPicker component) */}
-                  <View style={styles.settingsDurationContainer}>
-                    <View style={styles.settingsPaletteHeaderRow}>
-                      <View style={{ flex: 1, marginRight: 8 }}>
-                        <Text style={styles.settingsOptionText}>
-                          🎨 Primary Color
-                        </Text>
-                        <Text style={styles.settingsPaletteSubText}>
-                          Header bar, floating buttons & Android widgets (
-                          {appTheme.primaryColor})
-                        </Text>
-                      </View>
-                      {appTheme.primaryColor !== DEFAULT_PRIMARY_COLOR && (
-                        <TouchableOpacity
-                          style={styles.settingsPaletteResetBtn}
-                          onPress={handleResetPrimaryColor}
-                        >
-                          <Text style={styles.settingsPaletteResetText}>
-                            Reset to Default
-                          </Text>
-                        </TouchableOpacity>
-                      )}
-                    </View>
-
-                    <View style={styles.settingsPaletteInputRow}>
-                      <BaseColorPicker
-                        color={
-                          normalizeHexColor(primaryColorInput) ||
-                          appTheme.primaryColor ||
-                          DEFAULT_PRIMARY_COLOR
-                        }
-                        onSelectColor={(pickedHex) =>
-                          handleApplyPrimaryColor(pickedHex, false)
-                        }
-                      />
-                      <TextInput
-                        style={styles.settingsPaletteHexInput}
-                        value={primaryColorInput}
-                        onChangeText={handlePrimaryColorTextChange}
-                        placeholder={DEFAULT_PRIMARY_COLOR}
-                        placeholderTextColor={appTheme.textMuted}
-                        autoCapitalize="characters"
-                        autoCorrect={false}
-                        maxLength={7}
-                      />
-                      <TouchableOpacity
-                        style={styles.settingsPaletteApplyBtn}
-                        onPress={() =>
-                          handleApplyPrimaryColor(primaryColorInput, true)
-                        }
-                      >
-                        <Text style={styles.settingsPaletteApplyBtnText}>
-                          Apply
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-                    <Text style={styles.settingsPaletteTapHint}>
-                      Tap the color circle to open the color picker or enter a HEX code
-                    </Text>
-                  </View>
-
-                  {/* Feature: Calendar Skin Selector (Default | Corkboard | Lego | Comics | Notebook | Paper-cuts) */}
-                  <View style={styles.settingsDurationContainer}>
-                    <View style={styles.settingsPaletteHeaderRow}>
-                      <View style={{ flex: 1, marginRight: 8 }}>
-                        <Text style={styles.settingsOptionText}>
-                          🖼️ Calendar Skin
-                        </Text>
-                        <Text style={styles.settingsPaletteSubText}>
-                          Visual board & event card style (preserves your course colors)
-                        </Text>
-                      </View>
-                      {calendarSkin !== 'default' && (
-                        <TouchableOpacity
-                          style={styles.settingsPaletteResetBtn}
-                          onPress={() => setCalendarSkin('default')}
-                        >
-                          <Text style={styles.settingsPaletteResetText}>
-                            Default
-                          </Text>
-                        </TouchableOpacity>
-                      )}
-                    </View>
-
-                    <View style={styles.settingsSkinsGrid}>
-                      {CALENDAR_SKIN_OPTIONS.map((opt) => (
-                        <CalendarSkinPreviewChip
-                          key={`cal-skin-${opt.id}`}
-                          option={opt}
-                          isSelected={calendarSkin === opt.id}
-                          isDark={appTheme.isDark}
-                          sampleColor={
-                            activeColorPalette[0] || DEFAULT_COLOR_PALETTE[0]
-                          }
-                          onSelect={() => setCalendarSkin(opt.id)}
-                        />
-                      ))}
-                    </View>
-                  </View>
-
-                  {/* Feature 3: "Floating free time" Toggle */}
                   <View style={styles.settingsOptionRow}>
                     <Text
                       style={[
@@ -3975,7 +3939,7 @@ export default function App() {
                         styles.settingsToggleLabelText,
                       ]}
                     >
-                      Floating free time
+                      Floating Free Time
                     </Text>
                     <Switch
                       value={floatingFreeTime}
@@ -3985,7 +3949,6 @@ export default function App() {
                     />
                   </View>
 
-                  {/* Feature: "Floating My Tasks" Toggle */}
                   <View style={styles.settingsOptionRow}>
                     <Text
                       style={[
@@ -4003,7 +3966,6 @@ export default function App() {
                     />
                   </View>
 
-                  {/* Android-Only Settings: "Show Times on Widget" & "Fit daily schedule to widget length" */}
                   {Platform.OS === 'android' && (
                     <>
                       <View style={styles.settingsOptionRow}>
@@ -4013,7 +3975,7 @@ export default function App() {
                             styles.settingsToggleLabelText,
                           ]}
                         >
-                          Show Times on Widget
+                          Widget Side Time Axis
                         </Text>
                         <Switch
                           value={widgetShowTimeAxis}
@@ -4032,7 +3994,7 @@ export default function App() {
                             styles.settingsToggleLabelText,
                           ]}
                         >
-                          Fit daily schedule to widget length
+                          Fit Schedule to Widget
                         </Text>
                         <Switch
                           value={widgetFitToLength}
@@ -4046,15 +4008,20 @@ export default function App() {
                     </>
                   )}
 
-                  {/* Feature: "Free Time Duration" Dropdown/Picker (1h - 8h, default 2h) */}
-                  <View style={styles.settingsDurationContainer}>
+                  {/* Free Time Duration Dropdown/Picker (1h - 8h) */}
+                  <View
+                    style={[
+                      styles.settingsDurationContainer,
+                      styles.settingsOptionRowLast,
+                    ]}
+                  >
                     <View style={styles.settingsDurationHeaderRow}>
                       <View style={{ flex: 1, marginRight: 10 }}>
                         <Text style={styles.settingsOptionText}>
                           🕒 Free Time Duration
                         </Text>
                         <Text style={styles.settingsPaletteSubText}>
-                          Lookahead window for Free Time & Android widget
+                          Lookahead window for Free Time & widget
                         </Text>
                       </View>
                       <TouchableOpacity
@@ -4106,250 +4073,129 @@ export default function App() {
                       </View>
                     )}
                   </View>
+                </View>
 
-                  {/* Feature 6: "Custom Palette" Generator (3 Modes + Interactive Visual Color Picker) */}
-                  <View style={styles.settingsPaletteContainer}>
-                    <View style={styles.settingsPaletteHeaderRow}>
-                      <View style={{ flex: 1, marginRight: 8 }}>
-                        <Text style={styles.settingsOptionText}>
-                          🎨 Custom Palette
-                        </Text>
-                        <Text style={styles.settingsPaletteSubText}>
-                          {customPaletteEnabled
-                            ? `${PALETTE_MODE_OPTIONS.find((m) => m.id === customPaletteMode)?.label} (${PALETTE_MODE_OPTIONS.find((m) => m.id === customPaletteMode)?.formulaDesc})`
-                            : 'Using default 8-color palette'}
-                        </Text>
-                      </View>
-                      <View style={styles.settingsPaletteHeaderRight}>
-                        {(customPaletteEnabled || Boolean(customPaletteBaseHex)) && (
-                          <TouchableOpacity
-                            style={styles.settingsPaletteResetBtn}
-                            onPress={handleResetCustomPalette}
-                          >
-                            <Text style={styles.settingsPaletteResetText}>
-                              Reset
-                            </Text>
-                          </TouchableOpacity>
-                        )}
-                        <Switch
-                          value={customPaletteEnabled}
-                          onValueChange={handleToggleCustomPaletteEnabled}
-                          trackColor={{ false: '#374151', true: '#2563EB' }}
-                          thumbColor={
-                            customPaletteEnabled ? '#FFFFFF' : '#9CA3AF'
-                          }
-                        />
-                      </View>
-                    </View>
+                {/* SECTION 4: ASSIGNMENTS SYNC */}
+                <Text style={styles.settingsSectionLabel}>
+                  Assignments Sync
+                </Text>
+                <View style={styles.settingsGroupBox}>
+                  {/* Two compact buttons side-by-side: Moodle | WebWork */}
+                  <View
+                    style={[
+                      styles.settingsCompactRowContainer,
+                      {
+                        borderBottomWidth: 1,
+                        borderBottomColor: appTheme.settingsRowBorder,
+                      },
+                    ]}
+                  >
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      style={styles.settingsCompactHalfBtn}
+                      onPress={() => setMoodleOptionsModalVisible(true)}
+                    >
+                      <Text style={styles.settingsCompactBtnText}>Moodle</Text>
+                    </TouchableOpacity>
 
-                    {/* 3 Palette Generation Mode Selector */}
-                    <View style={styles.settingsPaletteModeRow}>
-                      {PALETTE_MODE_OPTIONS.map((modeOpt) => {
-                        const isModeSelected =
-                          customPaletteMode === modeOpt.id;
-                        return (
-                          <TouchableOpacity
-                            key={modeOpt.id}
-                            activeOpacity={0.8}
-                            onPress={() => handleSelectPaletteMode(modeOpt.id)}
-                            style={[
-                              styles.settingsPaletteModeBtn,
-                              isModeSelected &&
-                                styles.settingsPaletteModeBtnActive,
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.settingsPaletteModeTitle,
-                                isModeSelected && { color: '#FFFFFF' },
-                              ]}
-                              numberOfLines={1}
-                            >
-                              {modeOpt.label}
-                            </Text>
-                            <Text
-                              style={[
-                                styles.settingsPaletteModeDesc,
-                                isModeSelected && { color: '#DBEAFE' },
-                              ]}
-                              numberOfLines={1}
-                            >
-                              {modeOpt.formulaDesc}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
-
-                    <View style={styles.settingsPaletteInputRow}>
-                      <BaseColorPicker
-                        color={
-                          normalizeHexColor(customPaletteInput) ||
-                          customPaletteBaseHex ||
-                          activeColorPalette[
-                            getBaseColorSwatchIndex(customPaletteMode)
-                          ] ||
-                          '#3B82F6'
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      style={[
+                        styles.settingsCompactHalfBtn,
+                        Platform.OS === 'web' &&
+                          styles.settingsCompactBtnDisabled,
+                      ]}
+                      onPress={() => {
+                        if (Platform.OS === 'web') {
+                          showToastNotification(
+                            'אופציה זו זמינה באנדרואיד בלבד',
+                            'warning'
+                          );
+                          return;
                         }
-                        onSelectColor={(pickedHex) =>
-                          handleApplyCustomPaletteBase(
-                            pickedHex,
-                            customPaletteMode,
-                            false
-                          )
-                        }
-                      />
-                      <TextInput
-                        style={styles.settingsPaletteHexInput}
-                        value={customPaletteInput}
-                        onChangeText={handleCustomPaletteTextChange}
-                        placeholder="#3B82F6"
-                        placeholderTextColor="#6B7280"
-                        autoCapitalize="characters"
-                        autoCorrect={false}
-                        maxLength={7}
-                      />
-                      <TouchableOpacity
-                        style={styles.settingsPaletteApplyBtn}
-                        onPress={() =>
-                          handleApplyCustomPaletteBase(
-                            customPaletteInput,
-                            customPaletteMode,
-                            true
-                          )
-                        }
+                        setSettingsModalVisible(false);
+                        setWebworkSyncing(false);
+                        setWebworkCurrentUrl(WEBWORK_LOGIN_URL);
+                        setWebworkModalVisible(true);
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.settingsCompactBtnText,
+                          Platform.OS === 'web' &&
+                            styles.settingsDisabledOptionText,
+                        ]}
                       >
-                        <Text style={styles.settingsPaletteApplyBtnText}>
-                          Generate
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-                    <Text style={styles.settingsPaletteTapHint}>
-                      Tap the color circle to open the color picker or enter a HEX code
-                    </Text>
+                        WebWork
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
 
-                    {/* Quick Base Color Presets */}
-                    <View style={styles.settingsPaletteQuickRow}>
-                      {DEFAULT_COLOR_PALETTE.map((presetHex) => (
-                        <TouchableOpacity
-                          key={`preset-${presetHex}`}
-                          onPress={() =>
-                            handleApplyCustomPaletteBase(
-                              presetHex,
-                              customPaletteMode,
-                              true
-                            )
-                          }
-                          style={[
-                            styles.settingsPaletteQuickDot,
-                            { backgroundColor: presetHex },
-                            customPaletteEnabled &&
-                              customPaletteBaseHex === presetHex &&
-                              styles.settingsPaletteQuickDotSelected,
-                          ]}
-                        />
-                      ))}
-                    </View>
-
-                    {/* Live 8-Color Generated Palette Preview */}
-                    <Text style={styles.settingsPalettePreviewTitle}>
-                      Live 8-Color Palette Preview:
+                  {/* Toggle 1: Auto-open Moodle login when expired */}
+                  <View style={styles.settingsOptionRow}>
+                    <Text
+                      style={[
+                        styles.settingsOptionText,
+                        styles.settingsToggleLabelText,
+                      ]}
+                    >
+                      פתח מסך התחברות אוטומטית כשהחיבור למודל פג
                     </Text>
-                    <View style={styles.settingsPalettePreviewRow}>
-                      {(() => {
-                        const stepLabels =
-                          getPaletteStepLabels(customPaletteMode);
-                        const baseIdx =
-                          getBaseColorSwatchIndex(customPaletteMode);
-                        return activeColorPalette.map((hex, idx) => (
-                          <View
-                            key={`${hex}-${idx}`}
-                            style={styles.settingsPalettePreviewItem}
-                          >
-                            <View
-                              style={[
-                                styles.settingsPalettePreviewSwatch,
-                                { backgroundColor: hex },
-                                idx === baseIdx &&
-                                  customPaletteEnabled &&
-                                  styles.settingsPalettePreviewSwatchBase,
-                              ]}
-                            />
-                            <Text
-                              style={styles.settingsPalettePreviewDeg}
-                              numberOfLines={1}
-                            >
-                              {customPaletteEnabled
-                                ? stepLabels[idx]
-                                : `#${idx + 1}`}
-                            </Text>
-                            <Text
-                              style={styles.settingsPalettePreviewHex}
-                              numberOfLines={1}
-                            >
-                              {hex}
-                            </Text>
-                          </View>
-                        ));
-                      })()}
-                    </View>
+                    <Switch
+                      value={autoOpenMoodleLogin}
+                      onValueChange={setAutoOpenMoodleLogin}
+                      trackColor={{ false: '#374151', true: '#2563EB' }}
+                      thumbColor={autoOpenMoodleLogin ? '#FFFFFF' : '#9CA3AF'}
+                    />
+                  </View>
+
+                  {/* Toggle 2: Auto-open WebWork login when expired */}
+                  <View
+                    style={[
+                      styles.settingsOptionRow,
+                      styles.settingsOptionRowLast,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.settingsOptionText,
+                        styles.settingsToggleLabelText,
+                      ]}
+                    >
+                      פתח מסך התחברות אוטומטית כשהחיבור ל-WebWork פג
+                    </Text>
+                    <Switch
+                      value={autoOpenWebworkLogin}
+                      onValueChange={setAutoOpenWebworkLogin}
+                      trackColor={{ false: '#374151', true: '#2563EB' }}
+                      thumbColor={autoOpenWebworkLogin ? '#FFFFFF' : '#9CA3AF'}
+                    />
                   </View>
                 </View>
 
-                {/* SECTION 3: SCHEDULE BACKUP (JSON IMPORT / EXPORT) */}
-                <Text style={styles.settingsSectionLabel}>
-                  SCHEDULE DATA & BACKUP
-                </Text>
+                {/* SECTION 5: BACKUP & ABOUT */}
+                <Text style={styles.settingsSectionLabel}>Backup & About</Text>
                 <View style={styles.settingsGroupBox}>
-                  <TouchableOpacity
-                    style={styles.settingsOptionRow}
-                    disabled={backupBusy}
-                    onPress={() => {
-                      setSettingsModalVisible(false);
-                      setImportJsonText('');
-                      setBackupModalVisible(true);
-                    }}
-                  >
-                    <Text style={styles.settingsOptionText}>
-                      📥 Import Schedule
-                    </Text>
-                    <Text style={styles.settingsOptionChevron}>›</Text>
-                  </TouchableOpacity>
+                  <View style={styles.settingsCompactRowContainer}>
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      style={styles.settingsCompactHalfBtn}
+                      onPress={() => setLegacyBackupModalVisible(true)}
+                    >
+                      <Text style={styles.settingsCompactIconBtnText}>📥</Text>
+                    </TouchableOpacity>
 
-                  <TouchableOpacity
-                    style={[
-                      styles.settingsOptionRow,
-                      styles.settingsOptionRowLast,
-                    ]}
-                    disabled={backupBusy}
-                    onPress={() => {
-                      setSettingsModalVisible(false);
-                      handleExportLocalState();
-                    }}
-                  >
-                    <Text style={styles.settingsOptionText}>
-                      📤 Export Schedule
-                    </Text>
-                    <Text style={styles.settingsOptionChevron}>›</Text>
-                  </TouchableOpacity>
-                </View>
-
-                {/* SECTION 3: APP INFORMATION */}
-                <Text style={styles.settingsSectionLabel}>INFORMATION</Text>
-                <View style={styles.settingsGroupBox}>
-                  <TouchableOpacity
-                    style={[
-                      styles.settingsOptionRow,
-                      styles.settingsOptionRowLast,
-                    ]}
-                    onPress={() => {
-                      setSettingsModalVisible(false);
-                      setAboutModalVisible(true);
-                    }}
-                  >
-                    <Text style={styles.settingsOptionText}>ℹ️ About</Text>
-                    <Text style={styles.settingsOptionChevron}>›</Text>
-                  </TouchableOpacity>
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      style={styles.settingsCompactHalfBtn}
+                      onPress={() => {
+                        setSettingsModalVisible(false);
+                        setAboutModalVisible(true);
+                      }}
+                    >
+                      <Text style={styles.settingsCompactIconBtnText}>ℹ️</Text>
+                    </TouchableOpacity>
+                  </View>
                 </View>
               </ScrollView>
 
@@ -4363,6 +4209,475 @@ export default function App() {
               </TouchableOpacity>
             </View>
             {settingsModalVisible && renderFloatingToast()}
+          </View>
+        </Modal>
+
+        {/* SETTINGS SUB-MODAL 1: PRIMARY COLOR */}
+        <Modal
+          visible={primaryColorModalVisible}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setPrimaryColorModalVisible(false)}
+        >
+          <View style={styles.modalBackdrop}>
+            <View style={styles.settingsModalCard}>
+              <View style={styles.settingsHeaderRow}>
+                <View style={{ flex: 1, marginRight: 8 }}>
+                  <Text style={styles.settingsHeaderTitle}>
+                    🎨 Primary Color
+                  </Text>
+                  <Text style={styles.settingsHeaderSubtitle}>
+                    Header bar, floating buttons & Android widgets (
+                    {appTheme.primaryColor})
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => setPrimaryColorModalVisible(false)}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Text style={styles.settingsHeaderCloseIcon}>✕</Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.settingsGroupBox}>
+                <View style={styles.settingsPaletteContainer}>
+                  <View style={styles.settingsPaletteInputRow}>
+                    <BaseColorPicker
+                      color={
+                        normalizeHexColor(primaryColorInput) ||
+                        appTheme.primaryColor ||
+                        DEFAULT_PRIMARY_COLOR
+                      }
+                      onSelectColor={(pickedHex) =>
+                        handleApplyPrimaryColor(pickedHex, false)
+                      }
+                    />
+                    <TextInput
+                      style={styles.settingsPaletteHexInput}
+                      value={primaryColorInput}
+                      onChangeText={handlePrimaryColorTextChange}
+                      placeholder={DEFAULT_PRIMARY_COLOR}
+                      placeholderTextColor={appTheme.textMuted}
+                      autoCapitalize="characters"
+                      autoCorrect={false}
+                      maxLength={7}
+                    />
+                    <TouchableOpacity
+                      style={styles.settingsPaletteApplyBtn}
+                      onPress={() =>
+                        handleApplyPrimaryColor(primaryColorInput, true)
+                      }
+                    >
+                      <Text style={styles.settingsPaletteApplyBtnText}>
+                        Apply
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                  <Text style={styles.settingsPaletteTapHint}>
+                    Tap the color circle to open the color picker or enter a HEX
+                    code
+                  </Text>
+
+                  {appTheme.primaryColor !== DEFAULT_PRIMARY_COLOR && (
+                    <TouchableOpacity
+                      style={[
+                        styles.settingsPaletteResetBtn,
+                        { alignSelf: 'flex-start', marginTop: 4 },
+                      ]}
+                      onPress={handleResetPrimaryColor}
+                    >
+                      <Text style={styles.settingsPaletteResetText}>
+                        Reset to Default
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              </View>
+
+              <TouchableOpacity
+                style={styles.settingsCloseBtn}
+                activeOpacity={0.85}
+                onPress={() => setPrimaryColorModalVisible(false)}
+              >
+                <Text style={styles.settingsCloseBtnText}>Done</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+
+        {/* SETTINGS SUB-MODAL 2: CUSTOM PALETTE (Without top-right toggle switch) */}
+        <Modal
+          visible={customPaletteModalVisible}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setCustomPaletteModalVisible(false)}
+        >
+          <View style={styles.modalBackdrop}>
+            <View style={styles.settingsModalCard}>
+              <View style={styles.settingsHeaderRow}>
+                <View style={{ flex: 1, marginRight: 8 }}>
+                  <Text style={styles.settingsHeaderTitle}>
+                    🎨 Custom Palette
+                  </Text>
+                  <Text style={styles.settingsHeaderSubtitle}>
+                    {customPaletteEnabled
+                      ? `${
+                          PALETTE_MODE_OPTIONS.find(
+                            (m) => m.id === customPaletteMode
+                          )?.label
+                        } (${
+                          PALETTE_MODE_OPTIONS.find(
+                            (m) => m.id === customPaletteMode
+                          )?.formulaDesc
+                        })`
+                      : 'Using default 8-color palette'}
+                  </Text>
+                </View>
+                <View style={styles.settingsPaletteHeaderRight}>
+                  {(customPaletteEnabled || Boolean(customPaletteBaseHex)) && (
+                    <TouchableOpacity
+                      style={styles.settingsPaletteResetBtn}
+                      onPress={handleResetCustomPalette}
+                    >
+                      <Text style={styles.settingsPaletteResetText}>Reset</Text>
+                    </TouchableOpacity>
+                  )}
+                  <TouchableOpacity
+                    onPress={() => setCustomPaletteModalVisible(false)}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <Text style={styles.settingsHeaderCloseIcon}>✕</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              <View style={styles.settingsGroupBox}>
+                <View style={styles.settingsPaletteContainer}>
+                  {/* 3 Palette Generation Mode Selector */}
+                  <View style={styles.settingsPaletteModeRow}>
+                    {PALETTE_MODE_OPTIONS.map((modeOpt) => {
+                      const isModeSelected = customPaletteMode === modeOpt.id;
+                      return (
+                        <TouchableOpacity
+                          key={modeOpt.id}
+                          activeOpacity={0.8}
+                          onPress={() => handleSelectPaletteMode(modeOpt.id)}
+                          style={[
+                            styles.settingsPaletteModeBtn,
+                            isModeSelected &&
+                              styles.settingsPaletteModeBtnActive,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.settingsPaletteModeTitle,
+                              isModeSelected && { color: '#FFFFFF' },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {modeOpt.label}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.settingsPaletteModeDesc,
+                              isModeSelected && { color: '#DBEAFE' },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {modeOpt.formulaDesc}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+
+                  <View style={styles.settingsPaletteInputRow}>
+                    <BaseColorPicker
+                      color={
+                        normalizeHexColor(customPaletteInput) ||
+                        customPaletteBaseHex ||
+                        activeColorPalette[
+                          getBaseColorSwatchIndex(customPaletteMode)
+                        ] ||
+                        '#3B82F6'
+                      }
+                      onSelectColor={(pickedHex) =>
+                        handleApplyCustomPaletteBase(
+                          pickedHex,
+                          customPaletteMode,
+                          false
+                        )
+                      }
+                    />
+                    <TextInput
+                      style={styles.settingsPaletteHexInput}
+                      value={customPaletteInput}
+                      onChangeText={handleCustomPaletteTextChange}
+                      placeholder="#3B82F6"
+                      placeholderTextColor="#6B7280"
+                      autoCapitalize="characters"
+                      autoCorrect={false}
+                      maxLength={7}
+                    />
+                    <TouchableOpacity
+                      style={styles.settingsPaletteApplyBtn}
+                      onPress={() =>
+                        handleApplyCustomPaletteBase(
+                          customPaletteInput,
+                          customPaletteMode,
+                          true
+                        )
+                      }
+                    >
+                      <Text style={styles.settingsPaletteApplyBtnText}>
+                        Generate
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                  <Text style={styles.settingsPaletteTapHint}>
+                    Tap the color circle to open the color picker or enter a HEX
+                    code
+                  </Text>
+
+                  {/* Quick Base Color Presets */}
+                  <View style={styles.settingsPaletteQuickRow}>
+                    {DEFAULT_COLOR_PALETTE.map((presetHex) => (
+                      <TouchableOpacity
+                        key={`preset-${presetHex}`}
+                        onPress={() =>
+                          handleApplyCustomPaletteBase(
+                            presetHex,
+                            customPaletteMode,
+                            true
+                          )
+                        }
+                        style={[
+                          styles.settingsPaletteQuickDot,
+                          { backgroundColor: presetHex },
+                          customPaletteEnabled &&
+                            customPaletteBaseHex === presetHex &&
+                            styles.settingsPaletteQuickDotSelected,
+                        ]}
+                      />
+                    ))}
+                  </View>
+
+                  {/* Live 8-Color Generated Palette Preview */}
+                  <Text style={styles.settingsPalettePreviewTitle}>
+                    Live 8-Color Palette Preview:
+                  </Text>
+                  <View style={styles.settingsPalettePreviewRow}>
+                    {(() => {
+                      const stepLabels =
+                        getPaletteStepLabels(customPaletteMode);
+                      const baseIdx =
+                        getBaseColorSwatchIndex(customPaletteMode);
+                      return activeColorPalette.map((hex, idx) => (
+                        <View
+                          key={`${hex}-${idx}`}
+                          style={styles.settingsPalettePreviewItem}
+                        >
+                          <View
+                            style={[
+                              styles.settingsPalettePreviewSwatch,
+                              { backgroundColor: hex },
+                              idx === baseIdx &&
+                                customPaletteEnabled &&
+                                styles.settingsPalettePreviewSwatchBase,
+                            ]}
+                          />
+                          <Text
+                            style={styles.settingsPalettePreviewDeg}
+                            numberOfLines={1}
+                          >
+                            {customPaletteEnabled
+                              ? stepLabels[idx]
+                              : `#${idx + 1}`}
+                          </Text>
+                          <Text
+                            style={styles.settingsPalettePreviewHex}
+                            numberOfLines={1}
+                          >
+                            {hex}
+                          </Text>
+                        </View>
+                      ));
+                    })()}
+                  </View>
+                </View>
+              </View>
+
+              <TouchableOpacity
+                style={styles.settingsCloseBtn}
+                activeOpacity={0.85}
+                onPress={() => setCustomPaletteModalVisible(false)}
+              >
+                <Text style={styles.settingsCloseBtnText}>Done</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+
+        {/* SETTINGS SUB-MODAL 3: CALENDAR SKIN */}
+        <Modal
+          visible={calendarSkinModalVisible}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setCalendarSkinModalVisible(false)}
+        >
+          <View style={styles.modalBackdrop}>
+            <View style={styles.settingsModalCard}>
+              <View style={styles.settingsHeaderRow}>
+                <View style={{ flex: 1, marginRight: 8 }}>
+                  <Text style={styles.settingsHeaderTitle}>
+                    🖼️ Calendar Skin
+                  </Text>
+                  <Text style={styles.settingsHeaderSubtitle}>
+                    Visual board & event card style (preserves your course
+                    colors)
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => setCalendarSkinModalVisible(false)}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Text style={styles.settingsHeaderCloseIcon}>✕</Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.settingsSkinsGrid}>
+                {CALENDAR_SKIN_OPTIONS.map((opt) => (
+                  <CalendarSkinPreviewChip
+                    key={`cal-skin-${opt.id}`}
+                    option={opt}
+                    isSelected={calendarSkin === opt.id}
+                    isDark={appTheme.isDark}
+                    sampleColor={
+                      activeColorPalette[0] || DEFAULT_COLOR_PALETTE[0]
+                    }
+                    onSelect={() => setCalendarSkin(opt.id)}
+                  />
+                ))}
+              </View>
+
+              <TouchableOpacity
+                style={styles.settingsCloseBtn}
+                activeOpacity={0.85}
+                onPress={() => setCalendarSkinModalVisible(false)}
+              >
+                <Text style={styles.settingsCloseBtnText}>Done</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+
+        {/* SETTINGS SUB-MODAL 4: MOODLE SYNC OPTIONS */}
+        <Modal
+          visible={moodleOptionsModalVisible}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setMoodleOptionsModalVisible(false)}
+        >
+          <View style={styles.modalBackdrop}>
+            <View style={styles.settingsModalCard}>
+              <View style={styles.settingsHeaderRow}>
+                <View style={{ flex: 1, marginRight: 8 }}>
+                  <Text style={styles.settingsHeaderTitle}>🎓 Moodle Sync</Text>
+                  <Text style={styles.settingsHeaderSubtitle}>
+                    Connect via direct login, iCal link, or .ics file
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => setMoodleOptionsModalVisible(false)}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Text style={styles.settingsHeaderCloseIcon}>✕</Text>
+                </TouchableOpacity>
+              </View>
+
+              <MoodleSync mode="settings" {...moodleSyncSharedProps} />
+
+              <TouchableOpacity
+                style={styles.settingsCloseBtn}
+                activeOpacity={0.85}
+                onPress={() => setMoodleOptionsModalVisible(false)}
+              >
+                <Text style={styles.settingsCloseBtnText}>Close</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+
+        {/* SETTINGS SUB-MODAL 5: LEGACY BACKUP (JSON IMPORT / EXPORT) */}
+        <Modal
+          visible={legacyBackupModalVisible}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setLegacyBackupModalVisible(false)}
+        >
+          <View style={styles.modalBackdrop}>
+            <View style={styles.settingsModalCard}>
+              <View style={styles.settingsHeaderRow}>
+                <View style={{ flex: 1, marginRight: 8 }}>
+                  <Text style={styles.settingsHeaderTitle}>
+                    📥 Legacy Backup
+                  </Text>
+                  <Text style={styles.settingsHeaderSubtitle}>
+                    Import or export your schedule & tasks as JSON
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => setLegacyBackupModalVisible(false)}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Text style={styles.settingsHeaderCloseIcon}>✕</Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.settingsGroupBox}>
+                <TouchableOpacity
+                  style={styles.settingsOptionRow}
+                  disabled={backupBusy}
+                  onPress={() => {
+                    setLegacyBackupModalVisible(false);
+                    setSettingsModalVisible(false);
+                    setImportJsonText('');
+                    setBackupModalVisible(true);
+                  }}
+                >
+                  <Text style={styles.settingsOptionText}>
+                    📥 Import Schedule
+                  </Text>
+                  <Text style={styles.settingsOptionChevron}>›</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.settingsOptionRow,
+                    styles.settingsOptionRowLast,
+                  ]}
+                  disabled={backupBusy}
+                  onPress={() => {
+                    setLegacyBackupModalVisible(false);
+                    setSettingsModalVisible(false);
+                    handleExportLocalState();
+                  }}
+                >
+                  <Text style={styles.settingsOptionText}>
+                    📤 Export Schedule
+                  </Text>
+                  <Text style={styles.settingsOptionChevron}>›</Text>
+                </TouchableOpacity>
+              </View>
+
+              <TouchableOpacity
+                style={styles.settingsCloseBtn}
+                activeOpacity={0.85}
+                onPress={() => setLegacyBackupModalVisible(false)}
+              >
+                <Text style={styles.settingsCloseBtnText}>Close</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </Modal>
 
@@ -7105,6 +7420,56 @@ export default function App() {
         {/* PLATFORM MOODLE SYNC RUNTIME (NATIVE WEBVIEW MODAL + SILENT BACKGROUND SYNC) */}
         <MoodleSync mode="runtime" {...moodleSyncSharedProps} />
 
+        {/* SILENT BACKGROUND WEBWORK SESSION CHECK ON ANDROID */}
+        {Platform.OS !== 'web' &&
+          !isHydratingStorage &&
+          bgWebworkCheckActive &&
+          Boolean(firstWebworkTaskUrl) &&
+          !webworkModalVisible &&
+          !moodleModalVisible && (
+            <View
+              style={{
+                position: 'absolute',
+                width: 0,
+                height: 0,
+                opacity: 0,
+                overflow: 'hidden',
+              }}
+              pointerEvents="none"
+            >
+              <WebView<{}>
+                source={{ uri: firstWebworkTaskUrl! }}
+                style={{ width: 0, height: 0, opacity: 0 }}
+                javaScriptEnabled
+                domStorageEnabled
+                sharedCookiesEnabled
+                thirdPartyCookiesEnabled
+                injectedJavaScript={WEBWORK_INJECTED_SYNC_SCRIPT}
+                onNavigationStateChange={(navState) => {
+                  if (bgWebworkHandledRef.current) return;
+                  const u = navState.url || '';
+                  if (isWebworkLoginRedirectUrl(u)) {
+                    triggerBgWebworkExpiredNotice();
+                  }
+                }}
+                onMessage={(evt) => {
+                  if (bgWebworkHandledRef.current) return;
+                  try {
+                    const msg = JSON.parse(evt.nativeEvent.data || '{}');
+                    if (msg && msg.type === 'WEBWORK_AUTH_EXPIRED') {
+                      triggerBgWebworkExpiredNotice();
+                      return;
+                    }
+                  } catch {}
+                  bgWebworkHandledRef.current = true;
+                  setBgWebworkCheckActive(false);
+                }}
+                onError={triggerBgWebworkExpiredNotice}
+                onHttpError={triggerBgWebworkExpiredNotice}
+              />
+            </View>
+          )}
+
         {/* MODAL 10: SMART WEBVIEW TECHNION WEBWORK TASK SYNC */}
         <Modal
           visible={webworkModalVisible}
@@ -7762,6 +8127,61 @@ function createAppStyles(
       color: theme.textMuted,
       fontSize: 18,
       fontWeight: '700',
+    },
+    settingsThemeCycleBtn: {
+      backgroundColor: '#2563EB',
+      borderWidth: 1,
+      borderColor: '#60A5FA',
+      borderRadius: 8,
+      paddingVertical: 7,
+      paddingHorizontal: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    settingsThemeCycleBtnText: {
+      color: '#FFFFFF',
+      fontSize: 12.5,
+      fontWeight: '800',
+    },
+    settingsCompactRowContainer: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      paddingHorizontal: 10,
+      paddingVertical: 10,
+    },
+    settingsCompactThirdBtn: {
+      flex: 1,
+      backgroundColor: theme.settingsControlBg,
+      borderWidth: 1,
+      borderColor: theme.settingsBorder,
+      borderRadius: 9,
+      paddingVertical: 10,
+      paddingHorizontal: 6,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    settingsCompactHalfBtn: {
+      flex: 1,
+      backgroundColor: theme.settingsControlBg,
+      borderWidth: 1,
+      borderColor: theme.settingsBorder,
+      borderRadius: 9,
+      paddingVertical: 10,
+      paddingHorizontal: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    settingsCompactBtnDisabled: {
+      opacity: 0.45,
+    },
+    settingsCompactBtnText: {
+      color: theme.textPrimary,
+      fontSize: 12.5,
+      fontWeight: '700',
+    },
+    settingsCompactIconBtnText: {
+      fontSize: 18,
     },
     settingsThemeModeRow: {
       flexDirection: 'row',

@@ -36,6 +36,24 @@ export function isWebworkAuthenticatedUrl(url: string): boolean {
 }
 
 /**
+ * Detects whether a WebView URL indicates an expired WebWork / Moodle SSO login redirect.
+ */
+export function isWebworkLoginRedirectUrl(url: string): boolean {
+  if (!url) return false;
+  const lower = url.toLowerCase();
+  if (!lower.startsWith('http')) return false;
+  return (
+    lower.includes('/login/') ||
+    lower.includes('login/index.php') ||
+    lower.includes('oauth') ||
+    lower.includes('saml') ||
+    lower.includes('shibboleth') ||
+    lower.includes('microsoftonline') ||
+    lower.includes('adfs')
+  );
+}
+
+/**
  * Helper script injected while the user is browsing Moodle inside the Webwork WebView.
  * Ensures LTI / external Webwork links open in the top-level WebView window (rather than
  * a blocked popup or nested iframe) so navigation reaches the Webwork domain cleanly.
@@ -74,6 +92,9 @@ export const WEBWORK_INJECTED_SYNC_SCRIPT = `
   // Skip if a login password field is currently visible on the page
   var hasPasswordInput = !!document.querySelector('input[type="password"], input[name="passwd"], input[name="password"]');
   if (hasPasswordInput) {
+    if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'WEBWORK_AUTH_EXPIRED' }));
+    }
     return true;
   }
 

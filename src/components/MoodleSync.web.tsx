@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   Platform,
   StyleSheet,
   Text,
@@ -17,8 +18,10 @@ import { MoodleSyncProps } from './MoodleSync.types';
 
 /**
  * Web / PWA Moodle Sync component.
- * Supports uploading a local `.ics` file via `expo-document-picker` (zero network/CORS)
- * as well as syncing a saved Moodle iCal export URL through a CORS proxy.
+ * In `mode="settings"`, renders the 3 Moodle connection options inside the Moodle Sync popup:
+ * 1. Direct Moodle Login (APK only — grayed out on Web with Hebrew notice)
+ * 2. Moodle iCal URL Link (input + sync button)
+ * 3. Upload .ics File (via expo-document-picker)
  */
 export default function MoodleSync({
   mode,
@@ -164,7 +167,6 @@ export default function MoodleSync({
 
     if (syncing) return;
 
-    onCloseSettings();
     setSyncing(true);
     try {
       const proxyUrl = `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(
@@ -176,7 +178,10 @@ export default function MoodleSync({
       }
 
       const icsText = await response.text();
-      await importAndPersistIcsText(icsText, 'url');
+      const ok = await importAndPersistIcsText(icsText, 'url');
+      if (ok) {
+        onCloseSettings();
+      }
     } catch (err: any) {
       console.warn('Web Moodle iCal sync error:', err);
       onShowToast(
@@ -190,39 +195,68 @@ export default function MoodleSync({
     }
   };
 
-  const rowBorderColor = isDark ? '#1F2536' : '#E2E8F0';
+  const cardBg = isDark ? '#11141E' : '#F8FAFC';
+  const borderCol = isDark ? '#2E3548' : '#CBD5E1';
   const inputBg = isDark ? '#1E2434' : '#FFFFFF';
-  const inputBorder = isDark ? '#2E3548' : '#CBD5E1';
   const textPrimary = isDark ? '#F9FAFB' : '#111827';
+  const textSecondary = isDark ? '#9CA3AF' : '#64748B';
 
   return (
-    <>
+    <View style={styles.optionsList}>
+      {/* Option 1: Direct Moodle Login (APK / Native) */}
       <View
         style={[
-          styles.webInputContainer,
-          { borderBottomColor: rowBorderColor },
+          styles.optionCard,
+          { backgroundColor: cardBg, borderColor: borderCol },
         ]}
       >
-        <Text
-          style={[
-            styles.webInputLabel,
-            { color: isDark ? '#93C5FD' : '#1D4ED8' },
-          ]}
+        <Text style={[styles.optionTitle, { color: textPrimary }]}>
+          1. Direct Moodle Login
+        </Text>
+        <Text style={[styles.optionDesc, { color: textSecondary }]}>
+          Sign in directly to Technion Moodle (Android APK)
+        </Text>
+        <TouchableOpacity
+          activeOpacity={0.8}
+          style={[styles.primaryBtn, styles.disabledBtn]}
+          onPress={() => {
+            onShowToast('אופציה זו זמינה באנדרואיד בלבד', 'warning');
+            if (Platform.OS !== 'web') {
+              Alert.alert('Android Only', 'אופציה זו זמינה באנדרואיד בלבד');
+            }
+          }}
         >
-          Moodle iCal Export URL
+          <Text style={[styles.primaryBtnText, styles.disabledBtnText]}>
+            🎓 Connect via Moodle Login
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Option 2: Moodle iCal Export URL */}
+      <View
+        style={[
+          styles.optionCard,
+          { backgroundColor: cardBg, borderColor: borderCol },
+        ]}
+      >
+        <Text style={[styles.optionTitle, { color: textPrimary }]}>
+          2. Moodle iCal URL Link
+        </Text>
+        <Text style={[styles.optionDesc, { color: textSecondary }]}>
+          Paste your Moodle Calendar Export URL to sync assignments
         </Text>
         <TextInput
           style={[
-            styles.webInput,
+            styles.urlInput,
             {
               backgroundColor: inputBg,
               color: textPrimary,
-              borderColor: inputBorder,
+              borderColor: borderCol,
             },
           ]}
           value={moodleIcalUrl}
           onChangeText={onChangeMoodleIcalUrl}
-          placeholder="Paste your Moodle iCal Export URL..."
+          placeholder="https://moodle.technion.ac.il/calendar/export_execute.php?..."
           placeholderTextColor="#6B7280"
           autoCapitalize="none"
           autoCorrect={false}
@@ -230,55 +264,94 @@ export default function MoodleSync({
           selectTextOnFocus
         />
         <TouchableOpacity
-          style={styles.webUploadBtn}
+          activeOpacity={0.8}
+          style={styles.primaryBtn}
           disabled={syncing}
-          onPress={handleUploadMoodleIcsFile}
+          onPress={handleWebMoodleIcalSync}
         >
-          <Text style={styles.webUploadBtnText}>
-            {syncing ? '⏳ Importing .ics...' : '📂 Upload .ics File'}
+          <Text style={styles.primaryBtnText}>
+            {syncing ? '⏳ Syncing iCal URL...' : '🔗 Sync iCal Link'}
           </Text>
         </TouchableOpacity>
       </View>
 
-      <TouchableOpacity
-        style={[styles.optionRow, { borderBottomColor: rowBorderColor }]}
-        disabled={syncing}
-        onPress={handleWebMoodleIcalSync}
+      {/* Option 3: Upload .ics File */}
+      <View
+        style={[
+          styles.optionCard,
+          { backgroundColor: cardBg, borderColor: borderCol },
+        ]}
       >
-        <Text style={[styles.optionText, { color: textPrimary }]}>
-          {syncing ? '⏳ Syncing Moodle...' : '🎓 Sync Moodle'}
+        <Text style={[styles.optionTitle, { color: textPrimary }]}>
+          3. Upload .ics File
         </Text>
-        <Text style={styles.optionChevron}>›</Text>
-      </TouchableOpacity>
-    </>
+        <Text style={[styles.optionDesc, { color: textSecondary }]}>
+          Import a downloaded Moodle calendar (.ics) file from your device
+        </Text>
+        <TouchableOpacity
+          activeOpacity={0.8}
+          style={styles.secondaryBtn}
+          disabled={syncing}
+          onPress={handleUploadMoodleIcsFile}
+        >
+          <Text style={styles.secondaryBtnText}>
+            {syncing ? '⏳ Importing .ics...' : '📂 Upload .ics File'}
+          </Text>
+        </TouchableOpacity>
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  webInputContainer: {
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderBottomWidth: 1,
-    borderBottomColor: '#1F2937',
+  optionsList: {
+    gap: 10,
   },
-  webInputLabel: {
-    color: '#93C5FD',
-    fontSize: 12,
-    fontWeight: '700',
-    marginBottom: 6,
+  optionCard: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    gap: 6,
   },
-  webInput: {
-    backgroundColor: '#1F2937',
-    color: '#F9FAFB',
+  optionTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  optionDesc: {
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+  urlInput: {
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#374151',
     paddingHorizontal: 10,
     paddingVertical: 8,
-    fontSize: 13,
+    fontSize: 12.5,
+    marginTop: 2,
   },
-  webUploadBtn: {
-    marginTop: 8,
+  primaryBtn: {
+    marginTop: 4,
+    backgroundColor: '#2563EB',
+    borderRadius: 8,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  disabledBtn: {
+    backgroundColor: '#374151',
+    opacity: 0.55,
+  },
+  disabledBtnText: {
+    color: '#D1D5DB',
+  },
+  secondaryBtn: {
+    marginTop: 4,
     backgroundColor: '#1E3A8A',
     borderRadius: 8,
     borderWidth: 1,
@@ -286,29 +359,11 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     paddingHorizontal: 12,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  webUploadBtnText: {
+  secondaryBtnText: {
     color: '#EFF6FF',
     fontSize: 13,
-    fontWeight: '700',
-  },
-  optionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 13,
-    borderBottomWidth: 1,
-    borderBottomColor: '#1F2937',
-  },
-  optionText: {
-    color: '#F9FAFB',
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  optionChevron: {
-    color: '#6B7280',
-    fontSize: 18,
     fontWeight: '700',
   },
 });
