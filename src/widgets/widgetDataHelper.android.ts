@@ -354,9 +354,7 @@ export function hasTrackedCourseSessionStartingInWindow(
       const allowedOfType = groupsOfType.filter((g) =>
         isGroupAllowedByFilters(g.groupId, includedSpecialGroups)
       );
-      candidateGroups.push(
-        ...(allowedOfType.length > 0 ? allowedOfType : groupsOfType)
-      );
+      candidateGroups.push(...allowedOfType);
     }
 
     const mergedGroups = mergeIdenticalCourseGroups(candidateGroups);

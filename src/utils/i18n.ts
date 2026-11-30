@@ -382,6 +382,90 @@ export function getAppStrings(lang: AppLanguage) {
 
     // Interface section
     appLanguageLabel: isHe ? '🌐 שפת האפליקציה' : '🌐 App Language',
+    groupFilterBtnLabel: isHe ? '🎯 סינון קבוצות' : '🎯 Group Filter',
+    groupFilterBtnSub: (includedCount: number, totalCount: number) =>
+      isHe
+        ? `${includedCount} מתוך ${totalCount} קבוצות מיוחדות מוצגות`
+        : `${includedCount} of ${totalCount} special groups shown`,
+    coursesSpecialGroupFilterBtn: isHe
+      ? '🎯 סינון קבוצות מיוחדות'
+      : '🎯 Special Group Filter',
+    groupFilterModalTitle: isHe
+      ? '🎯 סינון קבוצות מיוחדות'
+      : '🎯 Special Group Filter',
+    groupFilterModalSub: isHe
+      ? 'קובע אילו קבוצות מיוחדות בטכניון יוצגו בחיפוש קורסים, בונה המערכת ובזמן פנוי'
+      : 'Controls which Technion special groups appear in Courses, Auto-Builder & Free Time',
+    specialGroupRangeInfo: (
+      id: string
+    ): { title: string; description: string } => {
+      const map: Record<string, { title: string; description: string }> = isHe
+        ? {
+            '70-79': {
+              title: '70-79 • שלוחת סין (GTIIT)',
+              description:
+                'קבוצות של שלוחת הטכניון בסין (GTIIT) ותוכניות מיוחדות בחו״ל.',
+            },
+            '80-89': {
+              title: '80-89 • קבוצות באנגלית',
+              description:
+                'הרצאות ותרגולים המועברים בשפה האנגלית (פתוחים גם לסטודנטים בינלאומיים).',
+            },
+            '90-99': {
+              title: '90-99 • בינלאומי / מכינה / לימודי חוץ',
+              description:
+                'קבוצות לתוכניות בינלאומיות, מכינה, תלמידי תיכון ולימודי חוץ.',
+            },
+            '50-69': {
+              title: '50-69 • מסלולי פקולטה / מצוינים / רפואה',
+              description:
+                'קבוצות ייעודיות לפקולטות ספציפיות, מסלולי מצוינים, רפואה או תוכניות מיוחדות.',
+            },
+            '40-49': {
+              title: '40-49 • מקוון / היברידי',
+              description:
+                'קבוצות לימוד מקוונות (זום), היברידיות או מוקלטות.',
+            },
+            '00-01': {
+              title: '00-01 • רישום מנהלתי / וירטואלי',
+              description:
+                'קבוצות מנהלתיות ללא מפגש פיזי (כגון פרויקטים, סמינרים או רישום כללי).',
+            },
+          }
+        : {
+            '70-79': {
+              title: '70-79 • China Branch (GTIIT)',
+              description:
+                'Groups belonging to the Technion China branch (GTIIT) and overseas tracks.',
+            },
+            '80-89': {
+              title: '80-89 • English Instruction',
+              description:
+                'Lectures and tutorials taught in English (open to local & international students).',
+            },
+            '90-99': {
+              title: '90-99 • International / Prep / External',
+              description:
+                'International school, preparatory (Mechina), high-school, and external programs.',
+            },
+            '50-69': {
+              title: '50-69 • Faculty / Honors / Medicine',
+              description:
+                'Dedicated faculty-specific tracks, Honors programs, or Medicine cohorts.',
+            },
+            '40-49': {
+              title: '40-49 • Online / Hybrid',
+              description:
+                'Online (Zoom), hybrid, or recorded-format course groups.',
+            },
+            '00-01': {
+              title: '00-01 • Administrative / Virtual',
+              description:
+                'Administrative registration groups without fixed classroom sessions.',
+            },
+          };
+      return map[id] || { title: id, description: '' };
+    },
     floatingFreeTimeLabel: isHe
       ? 'כפתור זמן פנוי צף'
       : 'Floating Free Time',

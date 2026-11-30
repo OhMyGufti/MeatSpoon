@@ -118,6 +118,7 @@ import {
   initAndroidWidgetTaskHandler,
   refreshAllWidgets,
 } from './src/services/widgetUpdater';
+import appConfig from './app.json';
 
 initAndroidWidgetTaskHandler();
 const FREE_TIME_DURATION_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
@@ -545,6 +546,7 @@ export default function App() {
     useState(false);
   const [legacyBackupModalVisible, setLegacyBackupModalVisible] =
     useState(false);
+  const [groupFilterModalVisible, setGroupFilterModalVisible] = useState(false);
   const [autoOpenMoodleLogin, setAutoOpenMoodleLogin] = useState<boolean>(true);
   const [autoOpenWebworkLogin, setAutoOpenWebworkLogin] =
     useState<boolean>(true);
@@ -680,6 +682,9 @@ export default function App() {
   );
   useMenuBackHandler(legacyBackupModalVisible, () =>
     setLegacyBackupModalVisible(false)
+  );
+  useMenuBackHandler(groupFilterModalVisible, () =>
+    setGroupFilterModalVisible(false)
   );
 
   // Web/PWA Pinch-to-Zoom guard: prevents browser page zoom while keeping calendar pinch-scaling smooth
@@ -1259,6 +1264,15 @@ export default function App() {
             );
             setDismissedTaskIds(loadedDismissed);
           }
+          if (Array.isArray(parsed.minimizedTaskIds)) {
+            const loadedMinimized: Record<string, boolean> = {};
+            for (const id of parsed.minimizedTaskIds) {
+              if (typeof id === 'string' && id.trim()) {
+                loadedMinimized[id] = true;
+              }
+            }
+            setMinimizedTaskIds(loadedMinimized);
+          }
           const loadedMode: PaletteMode = isValidPaletteMode(
             parsed.customPaletteMode
           )
@@ -1339,6 +1353,9 @@ export default function App() {
     events,
     tasks,
     dismissedTaskIds,
+    minimizedTaskIds: Object.keys(minimizedTaskIds).filter(
+      (id) => minimizedTaskIds[id]
+    ),
     desiredCourseIds,
     lockedEvents,
     hiddenKeys,
@@ -1386,6 +1403,7 @@ export default function App() {
     events,
     tasks,
     dismissedTaskIds,
+    minimizedTaskIds,
     desiredCourseIds,
     lockedEvents,
     hiddenKeys,
@@ -1814,6 +1832,12 @@ export default function App() {
           !isTaskDismissed(t, dismissedTaskIds)
       ),
     [tasks, dismissedTaskIds]
+  );
+
+  // Active tasks visible in the bottom "My Courses / Tasks" drawer (excludes tasks minimized via "-" in My Tasks)
+  const visibleDrawerTasks = useMemo(
+    () => activeTasks.filter((tsk) => !minimizedTaskIds[tsk.id]),
+    [activeTasks, minimizedTaskIds]
   );
 
   // Compute active tasks falling within the currently viewed week (pinned at top of day column & on grid)
@@ -2407,6 +2431,19 @@ export default function App() {
           )
         )
       : dismissedTaskIds;
+    const nextMinimizedTaskIdsList = Array.isArray(parsed.minimizedTaskIds)
+      ? Array.from(
+          new Set(
+            parsed.minimizedTaskIds.filter(
+              (id): id is string => typeof id === 'string' && Boolean(id.trim())
+            )
+          )
+        )
+      : Object.keys(minimizedTaskIds).filter((id) => minimizedTaskIds[id]);
+    const nextMinimizedTaskIdsMap: Record<string, boolean> = {};
+    for (const id of nextMinimizedTaskIdsList) {
+      nextMinimizedTaskIdsMap[id] = true;
+    }
     const filteredIncomingTasks = incomingTasks;
 
     const nextPrimaryColor =
@@ -2508,6 +2545,7 @@ export default function App() {
     setEvents(appliedEvents);
     setTasks(filteredIncomingTasks);
     setDismissedTaskIds(nextDismissedTaskIds);
+    setMinimizedTaskIds(nextMinimizedTaskIdsMap);
     setDesiredCourseIds(incomingDesired);
     setLockedEvents(incomingLocked);
     setHiddenKeys(nextHiddenKeys);
@@ -2546,6 +2584,7 @@ export default function App() {
       events: appliedEvents,
       tasks: filteredIncomingTasks,
       dismissedTaskIds: nextDismissedTaskIds,
+      minimizedTaskIds: nextMinimizedTaskIdsList,
       desiredCourseIds: incomingDesired,
       lockedEvents: incomingLocked,
       hiddenKeys: nextHiddenKeys,
@@ -2682,6 +2721,7 @@ export default function App() {
     events,
     tasks,
     dismissedTaskIds,
+    minimizedTaskIds,
     desiredCourseIds,
     lockedEvents,
     hiddenKeys,
@@ -2890,12 +2930,10 @@ export default function App() {
       for (const sType of sessionTypes) {
         const groupsOfType = course.groups.filter((g) => g.type === sType);
         if (groupsOfType.length === 0) continue;
-        const allowedOfType = groupsOfType.filter((g) =>
-          isGroupAllowedByFilters(g.groupId, includedSpecialGroups)
-        );
-        candidateGroups.push(
-          ...(allowedOfType.length > 0 ? allowedOfType : groupsOfType)
-        );
+      const allowedOfType = groupsOfType.filter((g) =>
+        isGroupAllowedByFilters(g.groupId, includedSpecialGroups)
+      );
+      candidateGroups.push(...allowedOfType);
       }
 
       const mergedGroups = mergeIdenticalCourseGroups(candidateGroups);
@@ -3682,18 +3720,20 @@ export default function App() {
                 <Text style={styles.spoonMenuItemText}>{t.menuTask}</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity
-                style={styles.spoonMenuItem}
-                onPress={() => {
-                  setSpoonMenuVisible(false);
-                  setMyTasksModalVisible(true);
-                }}
-              >
-                <Text style={styles.spoonMenuItemText}>
-                  {t.menuMyTasks}
-                  {activeTasks.length > 0 ? ` (${activeTasks.length})` : ''}
-                </Text>
-              </TouchableOpacity>
+              {!floatingMyTasks && (
+                <TouchableOpacity
+                  style={styles.spoonMenuItem}
+                  onPress={() => {
+                    setSpoonMenuVisible(false);
+                    setMyTasksModalVisible(true);
+                  }}
+                >
+                  <Text style={styles.spoonMenuItemText}>
+                    {t.menuMyTasks}
+                    {activeTasks.length > 0 ? ` (${activeTasks.length})` : ''}
+                  </Text>
+                </TouchableOpacity>
+              )}
 
               {!floatingFreeTime && (
                 <TouchableOpacity
@@ -3978,6 +4018,28 @@ export default function App() {
                       })}
                     </View>
                   </View>
+
+                  {/* Global Special Group Filter Button */}
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    style={styles.settingsOptionRow}
+                    onPress={() => setGroupFilterModalVisible(true)}
+                  >
+                    <View style={{ flex: 1, marginRight: 10 }}>
+                      <Text style={styles.settingsOptionText}>
+                        {t.groupFilterBtnLabel}
+                      </Text>
+                      <Text style={styles.settingsPaletteSubText}>
+                        {t.groupFilterBtnSub(
+                          SPECIAL_GROUP_FILTERS.filter(
+                            (f) => includedSpecialGroups[f.id]
+                          ).length,
+                          SPECIAL_GROUP_FILTERS.length
+                        )}
+                      </Text>
+                    </View>
+                    <Text style={styles.settingsOptionChevron}>›</Text>
+                  </TouchableOpacity>
 
                   <View style={styles.settingsOptionRow}>
                     <Text
@@ -5120,7 +5182,10 @@ export default function App() {
                   </Text>
                 </TouchableOpacity>
                 <Text style={styles.myCoursesTitle}>
-                  {t.myCoursesTitle(activeCourseItems.length, activeTasks.length)}
+                  {t.myCoursesTitle(
+                    activeCourseItems.length,
+                    visibleDrawerTasks.length
+                  )}
                 </Text>
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -5163,7 +5228,7 @@ export default function App() {
                         doesCourseIdMatch(ex.courseId, item.courseId)
                       )
                     : [];
-                  const courseTasks = activeTasks.filter(
+                  const courseTasks = visibleDrawerTasks.filter(
                     (t) =>
                       t.relationKey === item.relationKey ||
                       (item.courseId &&
@@ -5379,45 +5444,26 @@ export default function App() {
                 onChangeText={setSearchQuery}
               />
 
-              {/* Special Groups Search Filter Chips */}
-              <View style={styles.filterSection}>
-                <Text style={styles.filterSectionLabel}>
-                  {t.specialGroupFiltersLabel}
+              {/* Global Special Group Filter Trigger Button */}
+              <TouchableOpacity
+                activeOpacity={0.82}
+                style={styles.coursesGroupFilterBtn}
+                onPress={() => setGroupFilterModalVisible(true)}
+              >
+                <Text style={styles.coursesGroupFilterBtnText}>
+                  {t.coursesSpecialGroupFilterBtn}
                 </Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.filterChipsRow}
-                >
-                  {SPECIAL_GROUP_FILTERS.map((f) => {
-                    const included = Boolean(includedSpecialGroups[f.id]);
-                    return (
-                      <TouchableOpacity
-                        key={f.id}
-                        onPress={() => toggleSpecialGroupFilter(f.id)}
-                        style={[
-                          styles.filterChip,
-                          included
-                            ? styles.filterChipIncluded
-                            : styles.filterChipExcluded,
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.filterChipText,
-                            included
-                              ? styles.filterChipTextIncluded
-                              : styles.filterChipTextExcluded,
-                          ]}
-                        >
-                          {included ? '✓ ' : '✕ '}
-                          {f.label}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
-              </View>
+                <View style={styles.coursesGroupFilterCountBadge}>
+                  <Text style={styles.coursesGroupFilterCountText}>
+                    {
+                      SPECIAL_GROUP_FILTERS.filter(
+                        (f) => includedSpecialGroups[f.id]
+                      ).length
+                    }
+                    /{SPECIAL_GROUP_FILTERS.length}
+                  </Text>
+                </View>
+              </TouchableOpacity>
 
               {loadingLiveCatalog ? (
                 <View style={styles.centerLoading}>
@@ -7450,6 +7496,9 @@ export default function App() {
           <View style={styles.modalBackdrop}>
             <View style={styles.inspectorCard}>
               <Text style={styles.inspectorTitle}>{t.aboutModalTitle}</Text>
+              <Text style={[styles.inspectorMeta, { marginBottom: 8 }]}>
+                {t.isHe ? 'גרסה' : 'Version'} {appConfig.expo.version}
+              </Text>
               <Text style={styles.aboutBodyText}>
                 {t.aboutBodyText}
               </Text>
@@ -7461,6 +7510,80 @@ export default function App() {
                 onPress={() => setAboutModalVisible(false)}
               >
                 <Text style={styles.btnText}>{t.btnClose}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+
+        {/* MODAL 9: GLOBAL SPECIAL GROUP FILTER (OPENED FROM SETTINGS -> INTERFACE OR COURSES) */}
+        <Modal
+          visible={groupFilterModalVisible}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setGroupFilterModalVisible(false)}
+        >
+          <View style={styles.modalBackdrop}>
+            <View style={styles.settingsModalCard}>
+              <View style={styles.settingsHeaderRow}>
+                <View style={{ flex: 1, marginRight: 8 }}>
+                  <Text style={styles.settingsHeaderTitle}>
+                    {t.groupFilterModalTitle}
+                  </Text>
+                  <Text style={styles.settingsHeaderSubtitle}>
+                    {t.groupFilterModalSub}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => setGroupFilterModalVisible(false)}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Text style={styles.settingsHeaderCloseIcon}>✕</Text>
+                </TouchableOpacity>
+              </View>
+
+              <ScrollView
+                style={{ maxHeight: 400 }}
+                showsVerticalScrollIndicator={false}
+              >
+                <View style={styles.settingsGroupBox}>
+                  {SPECIAL_GROUP_FILTERS.map((f, fIdx) => {
+                    const included = Boolean(includedSpecialGroups[f.id]);
+                    const info = t.specialGroupRangeInfo(f.id);
+                    const isLast = fIdx === SPECIAL_GROUP_FILTERS.length - 1;
+                    return (
+                      <View
+                        key={f.id}
+                        style={[
+                          styles.settingsOptionRow,
+                          isLast && styles.settingsOptionRowLast,
+                        ]}
+                      >
+                        <View style={{ flex: 1, marginRight: 10 }}>
+                          <Text style={styles.settingsOptionText}>
+                            {info.title}
+                          </Text>
+                          <Text style={styles.settingsPaletteSubText}>
+                            {info.description}
+                          </Text>
+                        </View>
+                        <Switch
+                          value={included}
+                          onValueChange={() => toggleSpecialGroupFilter(f.id)}
+                          trackColor={{ false: '#374151', true: '#2563EB' }}
+                          thumbColor={included ? '#FFFFFF' : '#9CA3AF'}
+                        />
+                      </View>
+                    );
+                  })}
+                </View>
+              </ScrollView>
+
+              <TouchableOpacity
+                style={styles.settingsCloseBtn}
+                activeOpacity={0.85}
+                onPress={() => setGroupFilterModalVisible(false)}
+              >
+                <Text style={styles.settingsCloseBtnText}>{t.btnDone}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -8288,6 +8411,34 @@ function createAppStyles(
     },
     settingsLanguageSegmentTextActive: {
       color: '#FFFFFF',
+      fontWeight: '800',
+    },
+    coursesGroupFilterBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: theme.cardAltBg,
+      borderWidth: 1,
+      borderColor: theme.settingsBorder,
+      borderRadius: 10,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      marginBottom: 10,
+    },
+    coursesGroupFilterBtnText: {
+      color: theme.textPrimary,
+      fontSize: 13.5,
+      fontWeight: '700',
+    },
+    coursesGroupFilterCountBadge: {
+      backgroundColor: '#2563EB',
+      borderRadius: 999,
+      paddingHorizontal: 9,
+      paddingVertical: 2.5,
+    },
+    coursesGroupFilterCountText: {
+      color: '#FFFFFF',
+      fontSize: 11.5,
       fontWeight: '800',
     },
     settingsSkinsGrid: {

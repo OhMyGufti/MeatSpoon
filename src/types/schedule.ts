@@ -95,6 +95,7 @@ export interface LocalBackupPayload {
   widgetFitToLength?: boolean;
   myCoursesPinned?: boolean;
   dismissedTaskIds?: string[];
+  minimizedTaskIds?: string[];
   customPaletteEnabled?: boolean;
   customPaletteBaseHex?: string;
   customPaletteMode?: PaletteMode;

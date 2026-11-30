@@ -3,7 +3,7 @@
     "name": "MeatSpoon",
     "slug": "meatspoon-app",
     "scheme": "meatspoon",
-    "version": "1.4.2",
+    "version": "1.6.7",
     "orientation": "default",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
@@ -19,7 +19,7 @@
     },
     "android": {
       "package": "com.meatspoon.app",
-      "versionCode": 4,
+      "versionCode": 5,
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/icon.png",

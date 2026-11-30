@@ -21,8 +21,8 @@ export interface DailyScheduleWidgetProps {
 }
 
 const TIME_AXIS_WIDTH = 34;
-const PIXELS_PER_HOUR_WIDGET = 52;
-const MIN_CARD_HEIGHT = 56;
+const PIXELS_PER_HOUR_WIDGET = 54;
+const MIN_CARD_HEIGHT = 60;
 
 function toHexWithAlpha(hex: `#${string}`, alphaHex: string): `#${string}` {
   const clean = (hex || '#2563EB').replace(/^#/, '').slice(0, 6);
@@ -276,7 +276,7 @@ function renderEventItemRow(
           Math.round(durationHours * PIXELS_PER_HOUR_WIDGET)
         );
 
-  const isCompactFitCard = cardHeight < 44;
+  const isCompactFitCard = cardHeight < 48;
   const isVeryCompactFitCard = cardHeight < 34;
 
   const subLine = [
@@ -306,15 +306,15 @@ function renderEventItemRow(
     ? '#374151'
     : '#E5E7EB';
 
-  // Build skin-specific FlexWidget card style
+  // Build compact, lightweight skin-specific FlexWidget card style (no vertical padding bloat)
   const getSkinnedCardStyle = (): any => {
     const common = {
       width: 'match_parent' as const,
       height: cardHeight,
       flexDirection: 'column' as const,
       justifyContent: 'center' as const,
-      paddingHorizontal: isCompactFitCard ? 6 : 8,
-      paddingVertical: isCompactFitCard ? 2 : 5,
+      paddingHorizontal: isCompactFitCard ? 6 : 7,
+      paddingVertical: isVeryCompactFitCard ? 0 : isCompactFitCard ? 1 : 2,
     };
 
     if (calendarSkin === 'corkboard') {
@@ -322,12 +322,8 @@ function renderEventItemRow(
         ...common,
         backgroundColor: baseHex,
         borderRadius: 2,
-        borderTopWidth: 1,
-        borderLeftWidth: 1,
-        borderBottomWidth: 3,
-        borderRightWidth: 3,
-        borderTopColor: '#FFFFFF38',
-        borderLeftColor: '#FFFFFF24',
+        borderBottomWidth: 2,
+        borderRightWidth: 2,
         borderBottomColor: '#2B160466',
         borderRightColor: '#2B160455',
       };
@@ -338,10 +334,10 @@ function renderEventItemRow(
         ...common,
         backgroundColor: baseHex,
         borderRadius: 3,
-        borderTopWidth: 2.5,
-        borderLeftWidth: 2.5,
-        borderBottomWidth: 3,
-        borderRightWidth: 3,
+        borderTopWidth: 1.5,
+        borderLeftWidth: 1.5,
+        borderBottomWidth: 2,
+        borderRightWidth: 2,
         borderTopColor: '#FFFFFF73',
         borderLeftColor: '#FFFFFF73',
         borderBottomColor: '#00000066',
@@ -354,10 +350,10 @@ function renderEventItemRow(
         ...common,
         backgroundColor: baseHex,
         borderRadius: 4,
-        borderTopWidth: 2.5,
-        borderLeftWidth: 2.5,
-        borderBottomWidth: 5,
-        borderRightWidth: 5,
+        borderTopWidth: 1.5,
+        borderLeftWidth: 1.5,
+        borderBottomWidth: 3,
+        borderRightWidth: 3,
         borderColor: '#000000',
       };
     }
@@ -367,8 +363,8 @@ function renderEventItemRow(
         ...common,
         backgroundColor: toHexWithAlpha(baseHex, '66'),
         borderRadius: 6,
-        borderLeftWidth: 3.5,
-        borderRightWidth: 1.5,
+        borderLeftWidth: 3,
+        borderRightWidth: 1,
         borderLeftColor: baseHex,
         borderRightColor: toHexWithAlpha(baseHex, '99'),
       };
@@ -378,13 +374,9 @@ function renderEventItemRow(
       return {
         ...common,
         backgroundColor: baseHex,
-        borderRadius: isCompactFitCard ? 7 : 9,
-        borderTopWidth: 1,
-        borderLeftWidth: 1,
-        borderBottomWidth: 3.5,
-        borderRightWidth: 2.5,
-        borderTopColor: '#FFFFFF40',
-        borderLeftColor: '#FFFFFF24',
+        borderRadius: isCompactFitCard ? 6 : 8,
+        borderBottomWidth: 2.5,
+        borderRightWidth: 2,
         borderBottomColor: '#00000066',
         borderRightColor: '#0000004D',
       };
@@ -397,31 +389,8 @@ function renderEventItemRow(
     };
   };
 
-  const eventCardBody = (
+  const baseEventCardBody = (
     <FlexWidget clickAction="OPEN_APP" style={getSkinnedCardStyle()}>
-      {/* Corkboard sticky-note top pushpin accent */}
-      {calendarSkin === 'corkboard' && !isVeryCompactFitCard && (
-        <FlexWidget
-          style={{
-            width: 'match_parent',
-            flexDirection: 'row',
-            justifyContent: 'center',
-            marginBottom: 1,
-          }}
-        >
-          <FlexWidget
-            style={{
-              width: 6,
-              height: 6,
-              borderRadius: 3,
-              backgroundColor: '#DC2626',
-              borderWidth: 1,
-              borderColor: '#7F1D1D',
-            }}
-          />
-        </FlexWidget>
-      )}
-
       <TextWidget
         text={
           isVeryCompactFitCard
@@ -432,7 +401,7 @@ function renderEventItemRow(
         truncate="END"
         style={{
           color: timeTextColor,
-          fontSize: isCompactFitCard ? 8.5 : 9,
+          fontSize: isCompactFitCard ? 8 : 8.5,
           fontWeight: 'bold',
         }}
       />
@@ -443,7 +412,7 @@ function renderEventItemRow(
           truncate="END"
           style={{
             color: titleTextColor,
-            fontSize: isCompactFitCard ? 10 : 11,
+            fontSize: isCompactFitCard ? 9.5 : 10.5,
             fontWeight: 'bold',
           }}
         />
@@ -455,12 +424,47 @@ function renderEventItemRow(
           truncate="END"
           style={{
             color: subTextColor,
-            fontSize: 9.5,
+            fontSize: 9,
           }}
         />
       )}
     </FlexWidget>
   );
+
+  // For corkboard, overlay a tiny 5dp pushpin at top-center via OverlapWidget so it adds zero vertical layout bloat
+  const eventCardBody =
+    calendarSkin === 'corkboard' && !isCompactFitCard ? (
+      <OverlapWidget
+        clickAction="OPEN_APP"
+        style={{
+          width: 'match_parent',
+          height: cardHeight,
+        }}
+      >
+        {baseEventCardBody}
+        <FlexWidget
+          style={{
+            width: 'match_parent',
+            flexDirection: 'row',
+            justifyContent: 'center',
+            paddingTop: 2,
+          }}
+        >
+          <FlexWidget
+            style={{
+              width: 5,
+              height: 5,
+              borderRadius: 2.5,
+              backgroundColor: '#DC2626',
+              borderWidth: 0.75,
+              borderColor: '#7F1D1D',
+            }}
+          />
+        </FlexWidget>
+      </OverlapWidget>
+    ) : (
+      baseEventCardBody
+    );
 
   // If `now` is inside this ongoing event, overlay the gray timeline bar across the card via OverlapWidget
   const cardWithOptionalOverlay =
@@ -728,13 +732,6 @@ export function DailyScheduleWidget({
     );
   };
 
-  const outerBorderStyle: any =
-    calendarSkin === 'corkboard'
-      ? { borderWidth: 3, borderColor: '#6D431F' }
-      : calendarSkin === 'comics'
-      ? { borderWidth: 2.5, borderColor: '#000000' }
-      : {};
-
   const widgetContent = (
     <FlexWidget
       clickAction="OPEN_APP"
@@ -919,7 +916,6 @@ export function DailyScheduleWidget({
         width: 'match_parent',
         backgroundColor: surfaceBg,
         borderRadius: 16,
-        ...outerBorderStyle,
       }}
     >
       {skinBgSvg && (
