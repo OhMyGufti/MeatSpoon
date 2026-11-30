@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Linking,
   Modal,
   StyleSheet,
   Text,
@@ -22,10 +23,15 @@ import {
   MOODLE_INJECTED_SYNC_SCRIPT,
   MOODLE_LOGIN_URL,
   PersistedStateSnapshot,
+  checkMoodleUrlAcademicYearRollover,
+  fetchMoodleIcsViaProxy,
+  getDynamicMoodleBaseUrl,
+  getDynamicMoodleExportPageUrl,
   isMoodleAuthenticatedUrl,
   isMoodleLoginRedirectUrl,
   parseMoodleSyncPayload,
   persistMoodleTasksToStorage,
+  validateMoodleIcalExportUrl,
 } from '../services/moodleSync';
 import { MoodleSyncProps } from './MoodleSync.types';
 import { useMenuBackHandler } from '../hooks/useMenuBackHandler';
@@ -67,7 +73,15 @@ export default function MoodleSync({
   const [moodleCurrentUrl, setMoodleCurrentUrl] = useState(MOODLE_LOGIN_URL);
   const [moodleSyncing, setMoodleSyncing] = useState(false);
   const [icalBusy, setIcalBusy] = useState(false);
+  const [draftUrl, setDraftUrl] = useState(moodleIcalUrl || '');
+  const [isEditingUrl, setIsEditingUrl] = useState(false);
   const moodleWebViewRef = useRef<WebView<{}> | null>(null);
+
+  useEffect(() => {
+    if (moodleIcalUrl && !isEditingUrl) {
+      setDraftUrl(moodleIcalUrl);
+    }
+  }, [moodleIcalUrl, isEditingUrl]);
 
   const autoOpenMoodleLoginRef = useRef<boolean>(autoOpenMoodleLogin);
   autoOpenMoodleLoginRef.current = autoOpenMoodleLogin;
@@ -157,16 +171,14 @@ export default function MoodleSync({
     return true;
   };
 
-  const handleNativeIcalUrlSync = async () => {
-    const trimmedUrl = moodleIcalUrl.trim();
-    if (!trimmedUrl) {
-      onShowToast('Please paste your Moodle iCal Export URL first.', 'warning');
-      return;
-    }
-    if (!/^https?:\/\//i.test(trimmedUrl)) {
-      onShowToast(
-        'Please enter a valid http/https Moodle iCal Export URL.',
-        'warning'
+  const handleNativeIcalUrlSync = async (urlOverride?: string) => {
+    const candidateUrl = urlOverride !== undefined ? urlOverride : moodleIcalUrl;
+    const validation = validateMoodleIcalExportUrl(candidateUrl);
+    if (!validation.isValid) {
+      Alert.alert(
+        'Invalid Moodle iCal URL',
+        validation.errorMessage ||
+          'Please enter a valid Technion Moodle iCal Export URL containing authtoken=.'
       );
       return;
     }
@@ -174,37 +186,52 @@ export default function MoodleSync({
 
     setIcalBusy(true);
     try {
+      const normalized = validation.normalizedUrl;
+      onChangeMoodleIcalUrl(normalized);
+      setDraftUrl(normalized);
+
       let icsText = '';
       try {
-        const directRes = await fetch(trimmedUrl);
-        if (directRes.ok) {
-          icsText = await directRes.text();
+        icsText = await fetchMoodleIcsViaProxy(normalized);
+      } catch (proxyErr: any) {
+        if (proxyErr?.isAuthExpired) {
+          throw proxyErr;
         }
-      } catch {
-        // Fallback to proxy if direct fetch fails
-      }
-
-      if (!icsText || !icsText.includes('BEGIN:VCALENDAR')) {
-        const proxyUrl = `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(
-          trimmedUrl
-        )}`;
-        const proxyRes = await fetch(proxyUrl);
-        if (!proxyRes.ok) {
-          throw new Error(`Request failed with status ${proxyRes.status}`);
+        const directRes = await fetch(normalized);
+        if (!directRes.ok) {
+          throw new Error(`Request failed with status ${directRes.status}`);
         }
-        icsText = await proxyRes.text();
+        icsText = await directRes.text();
       }
 
       const ok = await importAndPersistIcsText(icsText, 'url');
       if (ok) {
+        setIsEditingUrl(false);
         onCloseSettings();
       }
     } catch (err: any) {
       console.warn('Native Moodle iCal URL sync error:', err);
-      onShowToast(
-        err?.message || 'Failed to sync Moodle iCal Export URL.',
-        'warning'
+      const rollover = checkMoodleUrlAcademicYearRollover(
+        validation.normalizedUrl
       );
+      if (rollover.isOlderYear) {
+        setIsEditingUrl(true);
+        Alert.alert(
+          'New Academic Year Moodle',
+          `Your Moodle URL points to moodle${rollover.urlYearSuffix}.technion.ac.il, while the current active Moodle is ${getDynamicMoodleBaseUrl()}. Please re-link with your new semester Moodle URL.`
+        );
+      } else if (err?.isAuthExpired) {
+        setIsEditingUrl(true);
+        Alert.alert(
+          'Moodle Token Expired',
+          'Your Moodle calendar authtoken expired or is invalid. Please paste a fresh Moodle iCal URL.'
+        );
+      } else {
+        onShowToast(
+          err?.message || 'Failed to sync Moodle iCal Export URL.',
+          'warning'
+        );
+      }
     } finally {
       setIcalBusy(false);
     }
@@ -256,6 +283,13 @@ export default function MoodleSync({
     const inputBg = isDark ? '#1E2434' : '#FFFFFF';
     const textPrimary = isDark ? '#F9FAFB' : '#111827';
     const textSecondary = isDark ? '#9CA3AF' : '#64748B';
+    const savedValidation = validateMoodleIcalExportUrl(moodleIcalUrl);
+    const isConnected = savedValidation.isValid && !isEditingUrl;
+    const rolloverInfo = checkMoodleUrlAcademicYearRollover(
+      isConnected ? moodleIcalUrl : draftUrl
+    );
+    const dynamicExportPageUrl = getDynamicMoodleExportPageUrl();
+    const dynamicMoodleBaseUrl = getDynamicMoodleBaseUrl();
 
     return (
       <View style={styles.optionsList}>
@@ -267,10 +301,10 @@ export default function MoodleSync({
           ]}
         >
           <Text style={[styles.optionTitle, { color: textPrimary }]}>
-            1. Direct Moodle Login
+            Direct Moodle Login (Android APK)
           </Text>
           <Text style={[styles.optionDesc, { color: textSecondary }]}>
-            Sign in directly to Technion Moodle & extract upcoming assignments
+            Sign in directly to Technion Moodle & auto-link your calendar
           </Text>
           <TouchableOpacity
             activeOpacity={0.8}
@@ -286,61 +320,153 @@ export default function MoodleSync({
           </TouchableOpacity>
         </View>
 
-        {/* Option 2: Moodle iCal Export URL */}
-        <View
-          style={[
-            styles.optionCard,
-            { backgroundColor: cardBg, borderColor: borderCol },
-          ]}
-        >
-          <Text style={[styles.optionTitle, { color: textPrimary }]}>
-            2. Moodle iCal URL Link
-          </Text>
-          <Text style={[styles.optionDesc, { color: textSecondary }]}>
-            Paste your Moodle Calendar Export URL to sync assignments
-          </Text>
-          <TextInput
+        {/* Option 2: Moodle iCal Export URL (Connected or 2-Step Setup) */}
+        {isConnected ? (
+          <View
             style={[
-              styles.urlInput,
-              {
-                backgroundColor: inputBg,
-                color: textPrimary,
-                borderColor: borderCol,
-              },
+              styles.optionCard,
+              { backgroundColor: cardBg, borderColor: borderCol },
             ]}
-            value={moodleIcalUrl}
-            onChangeText={onChangeMoodleIcalUrl}
-            placeholder="https://moodle.technion.ac.il/calendar/export_execute.php?..."
-            placeholderTextColor="#6B7280"
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-            selectTextOnFocus
-          />
-          <TouchableOpacity
-            activeOpacity={0.8}
-            style={styles.primaryBtn}
-            disabled={icalBusy}
-            onPress={handleNativeIcalUrlSync}
           >
-            <Text style={styles.primaryBtnText}>
-              {icalBusy ? '⏳ Syncing iCal URL...' : '🔗 Sync iCal Link'}
-            </Text>
-          </TouchableOpacity>
-        </View>
+            <View style={styles.connectedHeaderRow}>
+              <View style={styles.connectedBadge}>
+                <View style={styles.connectedDot} />
+                <Text style={styles.connectedBadgeText}>
+                  Auto-Sync Connected
+                </Text>
+              </View>
+              <Text
+                style={[styles.connectedDomainText, { color: textSecondary }]}
+                numberOfLines={1}
+              >
+                {rolloverInfo.urlYearSuffix
+                  ? `moodle${rolloverInfo.urlYearSuffix}.technion.ac.il`
+                  : 'moodle.technion.ac.il'}
+              </Text>
+            </View>
 
-        {/* Option 3: Upload .ics File */}
-        <View
-          style={[
-            styles.optionCard,
-            { backgroundColor: cardBg, borderColor: borderCol },
-          ]}
-        >
-          <Text style={[styles.optionTitle, { color: textPrimary }]}>
-            3. Upload .ics File
-          </Text>
-          <Text style={[styles.optionDesc, { color: textSecondary }]}>
-            Import a downloaded Moodle calendar (.ics) file from your device
+            {rolloverInfo.isOlderYear && (
+              <View style={styles.rolloverWarningBox}>
+                <Text style={styles.rolloverWarningText}>
+                  ⚠️ Saved URL is from moodle{rolloverInfo.urlYearSuffix}. Tap
+                  "Change URL" below to link {dynamicMoodleBaseUrl}.
+                </Text>
+              </View>
+            )}
+
+            <TouchableOpacity
+              activeOpacity={0.85}
+              style={styles.syncNowBtn}
+              disabled={icalBusy}
+              onPress={() => handleNativeIcalUrlSync(moodleIcalUrl)}
+            >
+              <Text style={styles.primaryBtnText}>
+                {icalBusy ? '⏳ Syncing Moodle...' : '🔄 Sync Now'}
+              </Text>
+            </TouchableOpacity>
+
+            <View style={styles.changeDisconnectRow}>
+              <TouchableOpacity
+                activeOpacity={0.75}
+                onPress={() => {
+                  setDraftUrl(moodleIcalUrl);
+                  setIsEditingUrl(true);
+                }}
+              >
+                <Text style={styles.subtleLinkText}>Change URL</Text>
+              </TouchableOpacity>
+
+              <Text style={{ color: textSecondary, fontSize: 12 }}>•</Text>
+
+              <TouchableOpacity
+                activeOpacity={0.75}
+                onPress={() => {
+                  onChangeMoodleIcalUrl('');
+                  setDraftUrl('');
+                  setIsEditingUrl(false);
+                  onShowToast('Moodle Auto-Sync URL disconnected.', 'success');
+                }}
+              >
+                <Text style={[styles.subtleLinkText, { color: '#EF4444' }]}>
+                  Disconnect URL
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : (
+          <View
+            style={[
+              styles.optionCard,
+              { backgroundColor: cardBg, borderColor: borderCol },
+            ]}
+          >
+            <Text style={[styles.optionTitle, { color: textPrimary }]}>
+              Step 1: Get Calendar Export Link
+            </Text>
+            <Text style={[styles.optionDesc, { color: textSecondary }]}>
+              Select 'All events' + 'Recent and next 60 days', click 'Get
+              calendar URL', and copy the link.
+            </Text>
+            <TouchableOpacity
+              activeOpacity={0.85}
+              style={styles.secondaryBtn}
+              onPress={() =>
+                Linking.openURL(dynamicExportPageUrl).catch(() =>
+                  onShowToast(
+                    'Could not open Moodle Calendar Export page.',
+                    'warning'
+                  )
+                )
+              }
+            >
+              <Text style={styles.secondaryBtnText}>
+                🔗 Open Moodle Calendar Export
+              </Text>
+            </TouchableOpacity>
+
+            <Text
+              style={[
+                styles.optionTitle,
+                { color: textPrimary, marginTop: 6 },
+              ]}
+            >
+              Step 2: Connect Auto-Sync
+            </Text>
+            <TextInput
+              style={[
+                styles.urlInput,
+                {
+                  backgroundColor: inputBg,
+                  color: textPrimary,
+                  borderColor: borderCol,
+                },
+              ]}
+              value={draftUrl}
+              onChangeText={setDraftUrl}
+              placeholder="Paste Moodle iCal URL here"
+              placeholderTextColor="#6B7280"
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              selectTextOnFocus
+            />
+            <TouchableOpacity
+              activeOpacity={0.8}
+              style={styles.primaryBtn}
+              disabled={icalBusy}
+              onPress={() => handleNativeIcalUrlSync(draftUrl)}
+            >
+              <Text style={styles.primaryBtnText}>
+                {icalBusy ? '⏳ Connecting & Syncing...' : '💾 Save & Sync'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* Option 3: Upload .ics File Fallback */}
+        <View style={[styles.dividerRow, { borderTopColor: borderCol }]}>
+          <Text style={[styles.fallbackLabel, { color: textSecondary }]}>
+            Manual Fallback
           </Text>
           <TouchableOpacity
             activeOpacity={0.8}
@@ -415,6 +541,13 @@ export default function MoodleSync({
 
     if (parsedMsg.type !== 'MOODLE_CALENDAR_DATA') {
       return;
+    }
+
+    if (
+      typeof parsedMsg.discoveredIcalUrl === 'string' &&
+      validateMoodleIcalExportUrl(parsedMsg.discoveredIcalUrl).isValid
+    ) {
+      onChangeMoodleIcalUrl(parsedMsg.discoveredIcalUrl.trim());
     }
 
     onChangeModalVisible(false);
@@ -494,6 +627,13 @@ export default function MoodleSync({
 
     bgMoodleHandledRef.current = true;
     setBgMoodleSyncActive(false);
+
+    if (
+      typeof parsedMsg.discoveredIcalUrl === 'string' &&
+      validateMoodleIcalExportUrl(parsedMsg.discoveredIcalUrl).isValid
+    ) {
+      onChangeMoodleIcalUrl(parsedMsg.discoveredIcalUrl.trim());
+    }
 
     await persistAndMergeMoodlePayload(rawData);
     onShowToast('המטלות סונכרנו בהצלחה', 'success');
@@ -664,6 +804,84 @@ const styles = StyleSheet.create({
     color: '#EFF6FF',
     fontSize: 13,
     fontWeight: '700',
+  },
+  connectedHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  connectedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(16, 185, 129, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(16, 185, 129, 0.45)',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  connectedDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#10B981',
+  },
+  connectedBadgeText: {
+    color: '#10B981',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  connectedDomainText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  rolloverWarningBox: {
+    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.45)',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  rolloverWarningText: {
+    color: '#F59E0B',
+    fontSize: 11.5,
+    fontWeight: '700',
+    lineHeight: 16,
+  },
+  syncNowBtn: {
+    marginTop: 2,
+    backgroundColor: '#10B981',
+    borderRadius: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  changeDisconnectRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    marginTop: 2,
+  },
+  subtleLinkText: {
+    color: '#3B82F6',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  dividerRow: {
+    borderTopWidth: 1,
+    paddingTop: 10,
+    gap: 6,
+  },
+  fallbackLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    textAlign: 'center',
   },
   moodleModalContainer: {
     flex: 1,

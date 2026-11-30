@@ -1,9 +1,9 @@
 // src/services/webworkSync.ts
 import { CourseCatalogItem, CourseTask, ScheduleEvent } from '../types/schedule';
-import { matchCourseForMoodleTask } from './moodleSync';
+import { getDynamicMoodleBaseUrl, matchCourseForMoodleTask } from './moodleSync';
 
-// Webwork requires Technion Moodle SSO / LTI launch, so start at the Moodle dashboard
-export const WEBWORK_LOGIN_URL = 'https://moodle.technion.ac.il/my/';
+// Webwork requires Technion Moodle SSO / LTI launch, so start at the dynamic Moodle dashboard
+export const WEBWORK_LOGIN_URL = `${getDynamicMoodleBaseUrl()}/my/`;
 
 /**
  * Checks whether the current WebView URL has navigated to a Technion Webwork domain

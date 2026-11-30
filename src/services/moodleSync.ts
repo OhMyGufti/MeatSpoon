@@ -9,9 +9,173 @@ import {
 } from '../types/schedule';
 import { refreshAllWidgets } from './widgetUpdater';
 
-export const MOODLE_LOGIN_URL = 'https://moodle.technion.ac.il/';
-export const MOODLE_CALENDAR_EXPORT_URL =
-  'https://moodle.technion.ac.il/calendar/export_execute.php?preset_what=all&preset_time=recentupcoming';
+export const MOODLE_CORS_PROXY_URL =
+  'https://meatspoon-moodle-proxy.meatspoonapp.workers.dev';
+
+/**
+ * Computes the active 2-digit Technion Moodle academic year suffix (e.g., "26" for 2026–2027).
+ * In Israel, the academic year starts around August/September (`month >= 7` in 0-indexed JS Date).
+ */
+export function getAcademicMoodleYearSuffix(now: Date = new Date()): string {
+  const year = now.getFullYear();
+  const month = now.getMonth(); // 0 = Jan, 7 = Aug
+  const academicStartYear = month >= 7 ? year : year - 1;
+  return String(academicStartYear).slice(-2);
+}
+
+/**
+ * Returns the dynamic Technion Moodle base URL for the current academic year
+ * (e.g., `https://moodle26.technion.ac.il`), without hardcoding a specific year.
+ */
+export function getDynamicMoodleBaseUrl(now: Date = new Date()): string {
+  return `https://moodle${getAcademicMoodleYearSuffix(now)}.technion.ac.il`;
+}
+
+/**
+ * Returns the dynamic Moodle Calendar Export setup page URL (`.../calendar/export.php`).
+ */
+export function getDynamicMoodleExportPageUrl(now: Date = new Date()): string {
+  return `${getDynamicMoodleBaseUrl(now)}/calendar/export.php`;
+}
+
+export const MOODLE_LOGIN_URL = `${getDynamicMoodleBaseUrl()}/`;
+export const MOODLE_CALENDAR_EXPORT_URL = `${getDynamicMoodleBaseUrl()}/calendar/export_execute.php?preset_what=all&preset_time=recentupcoming`;
+
+const MOODLE_ICAL_URL_REGEX =
+  /^https:\/\/moodle\d*\.technion\.ac\.il\/calendar\/export_execute\.php/i;
+
+/**
+ * Validates a pasted Technion Moodle iCal export URL:
+ * - Must match `^https:\/\/moodle\d*\.technion\.ac\.il\/calendar\/export_execute\.php`
+ * - Must contain `authtoken=`
+ */
+export function validateMoodleIcalExportUrl(rawUrl: string): {
+  isValid: boolean;
+  normalizedUrl: string;
+  errorMessage?: string;
+} {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) {
+    return {
+      isValid: false,
+      normalizedUrl: '',
+      errorMessage: 'Please paste your Moodle iCal Export URL first.',
+    };
+  }
+
+  if (!MOODLE_ICAL_URL_REGEX.test(trimmed)) {
+    return {
+      isValid: false,
+      normalizedUrl: trimmed,
+      errorMessage:
+        'Invalid Moodle URL. It must start with https://moodleXX.technion.ac.il/calendar/export_execute.php',
+    };
+  }
+
+  if (!/[?&]authtoken=[^&\s]+/i.test(trimmed)) {
+    return {
+      isValid: false,
+      normalizedUrl: trimmed,
+      errorMessage:
+        'Missing authtoken in URL. In Moodle Calendar Export, click "Get calendar URL" and copy the full link.',
+    };
+  }
+
+  return {
+    isValid: true,
+    normalizedUrl: trimmed,
+  };
+}
+
+/**
+ * Checks whether a saved `moodleIcalUrl` belongs to an older academic year's Moodle domain
+ * (e.g. `moodle25.technion.ac.il` when the current active Moodle is `moodle26.technion.ac.il`).
+ */
+export function checkMoodleUrlAcademicYearRollover(
+  rawUrl: string,
+  now: Date = new Date()
+): {
+  isOlderYear: boolean;
+  urlYearSuffix: string | null;
+  currentYearSuffix: string;
+  currentBaseUrl: string;
+} {
+  const currentYearSuffix = getAcademicMoodleYearSuffix(now);
+  const currentBaseUrl = getDynamicMoodleBaseUrl(now);
+  const match = (rawUrl || '').trim().match(/^https:\/\/moodle(\d{2,4})\.technion\.ac\.il/i);
+  if (!match || !match[1]) {
+    return {
+      isOlderYear: false,
+      urlYearSuffix: null,
+      currentYearSuffix,
+      currentBaseUrl,
+    };
+  }
+
+  const urlYearSuffix = match[1].slice(-2);
+  const urlYearNum = parseInt(urlYearSuffix, 10);
+  const currentYearNum = parseInt(currentYearSuffix, 10);
+  const isOlderYear =
+    !Number.isNaN(urlYearNum) &&
+    !Number.isNaN(currentYearNum) &&
+    urlYearNum < currentYearNum;
+
+  return {
+    isOlderYear,
+    urlYearSuffix,
+    currentYearSuffix,
+    currentBaseUrl,
+  };
+}
+
+/**
+ * Fetches the Moodle `.ics` calendar feed via the MeatSpoon Cloudflare Worker CORS proxy:
+ * `${MOODLE_CORS_PROXY_URL}?url=${encodeURIComponent(moodleIcalUrl)}`
+ */
+export async function fetchMoodleIcsViaProxy(
+  moodleIcalUrl: string
+): Promise<string> {
+  const validation = validateMoodleIcalExportUrl(moodleIcalUrl);
+  if (!validation.isValid) {
+    throw new Error(validation.errorMessage || 'Invalid Moodle iCal URL.');
+  }
+
+  const requestUrl = `${MOODLE_CORS_PROXY_URL}?url=${encodeURIComponent(
+    validation.normalizedUrl
+  )}`;
+
+  let response: Response;
+  try {
+    response = await fetch(requestUrl, { cache: 'no-store' });
+  } catch {
+    response = await fetch(requestUrl);
+  }
+
+  if (response.status === 401 || response.status === 403) {
+    const err: any = new Error(
+      'Moodle authentication token expired (401/403). Please generate and paste a fresh Moodle iCal URL.'
+    );
+    err.isAuthExpired = true;
+    throw err;
+  }
+
+  if (!response.ok) {
+    throw new Error(
+      `Moodle proxy request failed (${response.status} ${response.statusText || ''}).`.trim()
+    );
+  }
+
+  const text = (await response.text()).trim();
+  if (!text.startsWith('BEGIN:VCALENDAR') && !text.includes('BEGIN:VCALENDAR')) {
+    const err: any = new Error(
+      'Moodle did not return a valid iCal calendar (your authtoken may have expired).'
+    );
+    err.isAuthExpired = true;
+    throw err;
+  }
+
+  return text;
+}
 
 /**
  * Detects whether a WebView URL indicates a redirect to the Moodle login page
@@ -169,19 +333,23 @@ export const MOODLE_INJECTED_SYNC_SCRIPT = `
       }
     } catch (e) {}
 
-    // 2. If direct export_execute needed authtoken/userid, discover it from /calendar/export.php
-    if (!icsText) {
-      try {
-        var exportPageResp = await fetch(origin + '/calendar/export.php', {
-          method: 'GET',
-          credentials: 'include'
-        });
-        if (exportPageResp.ok && (!exportPageResp.url || exportPageResp.url.toLowerCase().indexOf('login') === -1)) {
-          var exportHtml = await exportPageResp.text();
-          if (exportHtml.indexOf('login/index.php') === -1 && exportHtml.indexOf('notloggedin') === -1) {
-            var urlMatch = exportHtml.match(/https?:\\/\\/[^"'\\s<>]+export_execute\\.php\\?[^"'\\s<>]+/i);
-            if (urlMatch && urlMatch[0]) {
-              var tokenUrl = urlMatch[0].replace(/&amp;/g, '&');
+    // 2. Discover permanent authtoken iCal export URL from /calendar/export.php
+    var discoveredIcalUrl = '';
+    try {
+      var exportPageResp = await fetch(origin + '/calendar/export.php', {
+        method: 'GET',
+        credentials: 'include'
+      });
+      if (exportPageResp.ok && (!exportPageResp.url || exportPageResp.url.toLowerCase().indexOf('login') === -1)) {
+        var exportHtml = await exportPageResp.text();
+        if (exportHtml.indexOf('login/index.php') === -1 && exportHtml.indexOf('notloggedin') === -1) {
+          var urlMatch = exportHtml.match(/https?:\\/\\/[^"'\\s<>]+export_execute\\.php\\?[^"'\\s<>]+/i);
+          if (urlMatch && urlMatch[0]) {
+            var tokenUrl = urlMatch[0].replace(/&amp;/g, '&');
+            if (tokenUrl.indexOf('authtoken=') !== -1) {
+              discoveredIcalUrl = tokenUrl;
+            }
+            if (!icsText) {
               var tokenResp = await fetch(tokenUrl, {
                 method: 'GET',
                 credentials: 'include'
@@ -195,8 +363,8 @@ export const MOODLE_INJECTED_SYNC_SCRIPT = `
             }
           }
         }
-      } catch (e) {}
-    }
+      }
+    } catch (e) {}
 
     // 3. Also query Moodle's JSON Calendar Action Events API via active session & sesskey
     try {
@@ -238,6 +406,7 @@ export const MOODLE_INJECTED_SYNC_SCRIPT = `
       type: 'MOODLE_CALENDAR_DATA',
       icsText: icsText,
       ajaxEvents: ajaxEvents,
+      discoveredIcalUrl: discoveredIcalUrl,
       sourceUrl: window.location.href
     });
   }
@@ -316,9 +485,12 @@ export const MOODLE_BG_INJECTED_SYNC_SCRIPT = `
   }
 
   async function runSilentFetch() {
-    var origin = 'https://moodle.technion.ac.il';
+    var origin = (window.location && window.location.origin && window.location.origin.indexOf('http') === 0)
+      ? window.location.origin
+      : '${getDynamicMoodleBaseUrl()}';
     var icsText = '';
     var ajaxEvents = [];
+    var discoveredIcalUrl = '';
     var redirectedToLogin = false;
 
     // Step A: Try direct calendar export_execute endpoint
@@ -340,7 +512,7 @@ export const MOODLE_BG_INJECTED_SYNC_SCRIPT = `
     } catch (e) {}
 
     // Step B: Discover tokenized export URL from /calendar/export.php if needed
-    if (!icsText && !redirectedToLogin) {
+    if (!redirectedToLogin) {
       try {
         var exportPageResp = await fetch(origin + '/calendar/export.php', {
           method: 'GET',
@@ -356,14 +528,19 @@ export const MOODLE_BG_INJECTED_SYNC_SCRIPT = `
             var urlMatch = exportHtml.match(/https?:\\/\\/[^"'\\s<>]+export_execute\\.php\\?[^"'\\s<>]+/i);
             if (urlMatch && urlMatch[0]) {
               var tokenUrl = urlMatch[0].replace(/&amp;/g, '&');
-              var tokenResp = await fetch(tokenUrl, {
-                method: 'GET',
-                credentials: 'include'
-              });
-              if (tokenResp.ok) {
-                var tokenIcs = await tokenResp.text();
-                if (tokenIcs && tokenIcs.indexOf('BEGIN:VCALENDAR') !== -1) {
-                  icsText = tokenIcs;
+              if (tokenUrl.indexOf('authtoken=') !== -1) {
+                discoveredIcalUrl = tokenUrl;
+              }
+              if (!icsText) {
+                var tokenResp = await fetch(tokenUrl, {
+                  method: 'GET',
+                  credentials: 'include'
+                });
+                if (tokenResp.ok) {
+                  var tokenIcs = await tokenResp.text();
+                  if (tokenIcs && tokenIcs.indexOf('BEGIN:VCALENDAR') !== -1) {
+                    icsText = tokenIcs;
+                  }
                 }
               }
             }
@@ -420,6 +597,7 @@ export const MOODLE_BG_INJECTED_SYNC_SCRIPT = `
       type: 'MOODLE_CALENDAR_DATA',
       icsText: icsText,
       ajaxEvents: ajaxEvents,
+      discoveredIcalUrl: discoveredIcalUrl,
       sourceUrl: window.location.href
     });
   }
