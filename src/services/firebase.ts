@@ -28,6 +28,27 @@ const firebaseConfig = {
   measurementId: "G-02KHXP7E4W"
 };
 
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
+
+export interface WidgetFeedEventItem {
+  title: string;
+  type: string;
+  location: string;
+  dayOfWeek: number;
+  startTime: string;
+  endTime: string;
+  color: string;
+}
+
+export interface WidgetFeedPayload {
+  events: WidgetFeedEventItem[];
+  calendarSkin: string;
+  primaryColor: string;
+  themeMode: string;
+  appLanguage: 'en' | 'he';
+  updatedAt: string;
+}
+
 // Safely access getReactNativePersistence from firebase/auth (exported in the RN bundle at runtime,
 // while omitted from default browser .d.ts declarations).
 const getReactNativePersistence = (
@@ -102,4 +123,38 @@ export async function saveUserScheduleToCloud(
   );
   const userDocRef = doc(db, 'users', uid);
   await setDoc(userDocRef, sanitized);
+}
+
+/**
+ * Writes a sanitized, display-only schedule snapshot to `widgetFeeds/{widgetToken}` in Firestore.
+ * NEVER includes private user data (no email, UID, Moodle tokens, or private notes).
+ */
+export async function saveWidgetFeedToCloud(
+  widgetToken: string,
+  feed: WidgetFeedPayload
+): Promise<void> {
+  const cleanToken = (widgetToken || '').trim();
+  if (!cleanToken) return;
+
+  const sanitized: WidgetFeedPayload = {
+    events: Array.isArray(feed.events)
+      ? feed.events.map((ev) => ({
+          title: String(ev.title || ''),
+          type: String(ev.type || 'Lecture'),
+          location: String(ev.location || ''),
+          dayOfWeek: Number(ev.dayOfWeek) || 0,
+          startTime: String(ev.startTime || '08:00'),
+          endTime: String(ev.endTime || '09:00'),
+          color: String(ev.color || '#2563EB'),
+        }))
+      : [],
+    calendarSkin: String(feed.calendarSkin || 'default'),
+    primaryColor: String(feed.primaryColor || '#1E2436'),
+    themeMode: String(feed.themeMode || 'system'),
+    appLanguage: feed.appLanguage === 'he' ? 'he' : 'en',
+    updatedAt: feed.updatedAt || new Date().toISOString(),
+  };
+
+  const feedDocRef = doc(db, 'widgetFeeds', cleanToken);
+  await setDoc(feedDocRef, sanitized);
 }

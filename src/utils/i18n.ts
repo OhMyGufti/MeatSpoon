@@ -21,6 +21,22 @@ export const MOODLE_SETUP_HELP_STEPS_EN: string[] = [
   '5. Click "Save & Sync" and wait for confirmation',
 ];
 
+export const IOS_WIDGET_HELP_STEPS_HE: string[] = [
+  '1. הורידו בחינם מה-App Store את האפליקציה Scriptable.',
+  '2. לחצו כאן על "הורד קובץ וידג\'ט (MeatSpoon.js)".',
+  '3. פתחו את הקובץ שירד (דרך אפליקציית "קבצים" או שורת ההורדות ב-Safari) — הוא ייפתח אוטומטית בתוך Scriptable; לחצו Add to My Scripts.',
+  '4. במסך הבית של האייפון לחצו לחיצה ארוכה -> + -> חפשו Scriptable -> הוסיפו וידג\'ט (בינוני או גדול) למסך.',
+  '5. לחצו לחיצה ארוכה על הווידג\'ט -> Edit Widget -> תחת Script בחרו MeatSpoon.',
+];
+
+export const IOS_WIDGET_HELP_STEPS_EN: string[] = [
+  '1. Download the free Scriptable app from the App Store.',
+  '2. Tap "Download MeatSpoon.js" below.',
+  '3. Open the downloaded file (via the Files app or Safari Downloads) — it opens automatically in Scriptable; tap Add to My Scripts.',
+  '4. Long-press your iPhone Home Screen -> + -> search Scriptable -> add a Medium or Large widget.',
+  '5. Long-press the widget -> Edit Widget -> under Script, choose MeatSpoon.',
+];
+
 export function getAppStrings(lang: AppLanguage) {
   const isHe = lang === 'he';
 
@@ -775,6 +791,7 @@ export function getAppStrings(lang: AppLanguage) {
     freeTimeModalTitle: isHe
       ? '🕒 יש לי זמן פנוי'
       : '🕒 יש לי זמן פנוי (Free Time)',
+    freeTimeDurationInlineLabel: isHe ? 'טווח חיפוש:' : 'Window:',
     freeTimeSubHeader: (hrs: number, dayLabel: string, timeStr: string) =>
       isHe
         ? `קורסים במעקב שמתחילים ב-${hrs} השעות הקרובות (${dayLabel} ${timeStr})`
@@ -1030,6 +1047,39 @@ export function getAppStrings(lang: AppLanguage) {
       return `Loaded ${coursesCount} Technion courses (with exam dates) from live Cheesefork data.${note}`;
     },
     alertSyncErrorTitle: isHe ? 'שגיאת סנכרון' : 'Sync Error',
+
+    // iOS Widget Generator Modal
+    iosWidgetModalTitle: isHe
+      ? '🍎 וידג׳ט למסך הבית (iOS)'
+      : '🍎 iOS Home Screen Widget',
+    iosWidgetModalSub: isHe
+      ? 'קובץ Scriptable אישי המסונכרן אוטומטית עם המערכת והעיצוב שלך'
+      : 'Personalized Scriptable widget auto-synced with your schedule & skin',
+    iosWidgetHelpTitle: isHe
+      ? 'איך מתקינים את הווידג׳ט באייפון?'
+      : 'How to Install on iPhone',
+    iosWidgetHelpSteps: isHe
+      ? IOS_WIDGET_HELP_STEPS_HE
+      : IOS_WIDGET_HELP_STEPS_EN,
+    iosWidgetDownloadBtn: isHe
+      ? '⬇️ הורד קובץ וידג׳ט (MeatSpoon.js)'
+      : '⬇️ Download MeatSpoon.js',
+    iosWidgetCopyBtn: isHe ? '📋 העתק קוד' : '📋 Copy Code',
+    iosWidgetSyncingText: isHe
+      ? '⏳ מסנכרן נתוני וידג׳ט לענן...'
+      : '⏳ Syncing widget feed to cloud...',
+    iosWidgetReadyText: isHe
+      ? '✓ פיד הווידג׳ט מסונכרן ומוכן להורדה'
+      : '✓ Widget feed is synced & ready',
+    iosWidgetSignInHint: isHe
+      ? 'טיפ: התחברות עם Google בהגדרות תשמור את מזהה הווידג׳ט שלך בין מכשירים.'
+      : 'Tip: Sign in with Google in Settings to keep your widget synced across devices.',
+    iosWidgetDownloadedToast: isHe
+      ? 'הקובץ MeatSpoon.js ירד! פתחו אותו ב-Scriptable.'
+      : 'MeatSpoon.js downloaded! Open it in Scriptable.',
+    iosWidgetCopiedToast: isHe
+      ? 'קוד הווידג׳ט הועתק ללוח!'
+      : 'Widget code copied to clipboard!',
 
     // Android Widget UI strings
     widgetNoClassesToday: isHe

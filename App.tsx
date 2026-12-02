@@ -109,7 +109,15 @@ import {
   User,
   fetchUserScheduleFromCloud,
   saveUserScheduleToCloud,
+  saveWidgetFeedToCloud,
+  FIREBASE_PROJECT_ID,
 } from './src/services/firebase';
+import {
+  buildSanitizedWidgetFeed,
+  downloadScriptableFileWeb,
+  generateScriptableWidgetCode,
+  generateWidgetToken,
+} from './src/utils/iosWidgetGenerator';
 import {
   signInWithGoogle,
   signOutFromGoogle,
@@ -547,6 +555,10 @@ export default function App() {
   const [legacyBackupModalVisible, setLegacyBackupModalVisible] =
     useState(false);
   const [groupFilterModalVisible, setGroupFilterModalVisible] = useState(false);
+  const [iosWidgetModalVisible, setIosWidgetModalVisible] = useState(false);
+  const [iosWidgetHelpOpen, setIosWidgetHelpOpen] = useState(false);
+  const [iosWidgetSyncing, setIosWidgetSyncing] = useState(false);
+  const [widgetToken, setWidgetToken] = useState<string>('');
   const [autoOpenMoodleLogin, setAutoOpenMoodleLogin] = useState<boolean>(true);
   const [autoOpenWebworkLogin, setAutoOpenWebworkLogin] =
     useState<boolean>(true);
@@ -685,6 +697,9 @@ export default function App() {
   );
   useMenuBackHandler(groupFilterModalVisible, () =>
     setGroupFilterModalVisible(false)
+  );
+  useMenuBackHandler(iosWidgetModalVisible, () =>
+    setIosWidgetModalVisible(false)
   );
 
   // Web/PWA Pinch-to-Zoom guard: prevents browser page zoom while keeping calendar pinch-scaling smooth
@@ -1329,6 +1344,9 @@ export default function App() {
           if (isValidAppLanguage(parsed.appLanguage)) {
             setAppLanguage(parsed.appLanguage);
           }
+          if (typeof parsed.widgetToken === 'string' && parsed.widgetToken.trim()) {
+            setWidgetToken(parsed.widgetToken.trim());
+          }
         }
       } catch (err) {
         console.warn('Failed to load schedule state from AsyncStorage:', err);
@@ -1378,6 +1396,7 @@ export default function App() {
     groupTasksByCourse,
     calendarSkin,
     appLanguage,
+    widgetToken: widgetToken || undefined,
     ...overrides,
   });
 
@@ -1426,6 +1445,7 @@ export default function App() {
     groupTasksByCourse,
     calendarSkin,
     appLanguage,
+    widgetToken,
   ]);
 
   // Refresh Android Home Screen Widgets on app launch/resume
@@ -2461,6 +2481,10 @@ export default function App() {
     const nextAppLanguage: AppLanguage = isValidAppLanguage(parsed.appLanguage)
       ? parsed.appLanguage
       : appLanguage;
+    const nextWidgetToken =
+      typeof parsed.widgetToken === 'string' && parsed.widgetToken.trim()
+        ? parsed.widgetToken.trim()
+        : widgetToken;
 
     // Backwards-compatible restoration of Color/Palette settings
     const hasPaletteFields =
@@ -2570,6 +2594,9 @@ export default function App() {
     setThemeMode(nextThemeMode);
     setCalendarSkin(nextCalendarSkin);
     setAppLanguage(nextAppLanguage);
+    if (nextWidgetToken) {
+      setWidgetToken(nextWidgetToken);
+    }
 
     if (nextCustomPaletteEnabled && nextCustomPalette) {
       setCustomColor(
@@ -2607,6 +2634,7 @@ export default function App() {
       groupTasksByCourse: nextGroupTasksByCourse,
       calendarSkin: nextCalendarSkin,
       appLanguage: nextAppLanguage,
+      widgetToken: nextWidgetToken || undefined,
     });
     await AsyncStorage.setItem(
       ASYNC_STORAGE_KEY,
@@ -2744,7 +2772,108 @@ export default function App() {
     groupTasksByCourse,
     calendarSkin,
     appLanguage,
+    widgetToken,
   ]);
+
+  // Auto-generate a unique widgetToken for signed-in users once initial cloud sync finishes
+  useEffect(() => {
+    if (isHydratingStorage || !currentUser) return;
+    if (!isInitialCloudSyncDoneRef.current) return;
+    if (!widgetToken) {
+      setWidgetToken(generateWidgetToken());
+    }
+  }, [isHydratingStorage, currentUser?.uid, cloudSyncStatus, widgetToken]);
+
+  // Helper to ensure widgetToken exists and immediately sync the sanitized display-only feed to `widgetFeeds/{widgetToken}`
+  const syncWidgetFeedNow = async (overrideToken?: string): Promise<string> => {
+    let activeToken = (overrideToken || widgetToken || '').trim();
+    if (!activeToken) {
+      activeToken = generateWidgetToken();
+      setWidgetToken(activeToken);
+    }
+    try {
+      setIosWidgetSyncing(true);
+      const feed = buildSanitizedWidgetFeed({
+        events,
+        hiddenKeys,
+        calendarSkin,
+        primaryColor,
+        themeMode,
+        appLanguage,
+      });
+      await saveWidgetFeedToCloud(activeToken, feed);
+    } catch (err) {
+      console.warn('Failed to write sanitized widget feed:', err);
+    } finally {
+      setIosWidgetSyncing(false);
+    }
+    return activeToken;
+  };
+
+  // Automatically sync sanitized display-only feed to `widgetFeeds/{widgetToken}` when schedule or appearance changes
+  const widgetFeedSyncDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
+  useEffect(() => {
+    if (isHydratingStorage || !widgetToken) return;
+    if (widgetFeedSyncDebounceRef.current) {
+      clearTimeout(widgetFeedSyncDebounceRef.current);
+    }
+    const tokenSnapshot = widgetToken;
+    widgetFeedSyncDebounceRef.current = setTimeout(() => {
+      const feed = buildSanitizedWidgetFeed({
+        events,
+        hiddenKeys,
+        calendarSkin,
+        primaryColor,
+        themeMode,
+        appLanguage,
+      });
+      saveWidgetFeedToCloud(tokenSnapshot, feed).catch((err) =>
+        console.warn('Background widget feed sync failed:', err)
+      );
+    }, 1800);
+
+    return () => {
+      if (widgetFeedSyncDebounceRef.current) {
+        clearTimeout(widgetFeedSyncDebounceRef.current);
+      }
+    };
+  }, [
+    isHydratingStorage,
+    widgetToken,
+    events,
+    hiddenKeys,
+    calendarSkin,
+    primaryColor,
+    themeMode,
+    appLanguage,
+  ]);
+
+  const handleOpenIosWidgetModal = () => {
+    setIosWidgetHelpOpen(false);
+    setIosWidgetModalVisible(true);
+    syncWidgetFeedNow();
+  };
+
+  const handleDownloadIosWidgetScript = async () => {
+    const activeToken = await syncWidgetFeedNow();
+    const code = generateScriptableWidgetCode(FIREBASE_PROJECT_ID, activeToken);
+    const downloaded = downloadScriptableFileWeb(code, 'MeatSpoon.js');
+    if (downloaded) {
+      showToastNotification(t.iosWidgetDownloadedToast, 'success');
+    } else {
+      await Clipboard.setStringAsync(code);
+      showToastNotification(t.iosWidgetCopiedToast, 'success');
+    }
+  };
+
+  const handleCopyIosWidgetScript = async () => {
+    const activeToken = await syncWidgetFeedNow();
+    const code = generateScriptableWidgetCode(FIREBASE_PROJECT_ID, activeToken);
+    await Clipboard.setStringAsync(code);
+    showToastNotification(t.iosWidgetCopiedToast, 'success');
+  };
 
   const handleGoogleSignIn = async () => {
     try {
@@ -2815,6 +2944,19 @@ export default function App() {
       }
 
       setCloudSyncStatus('synced');
+      if (widgetToken) {
+        const feed = buildSanitizedWidgetFeed({
+          events,
+          hiddenKeys,
+          calendarSkin,
+          primaryColor,
+          themeMode,
+          appLanguage,
+        });
+        saveWidgetFeedToCloud(widgetToken, feed).catch((err) =>
+          console.warn('Widget feed sync failed:', err)
+        );
+      }
       showToastNotification(t.toastCloudScheduleSynced, 'success');
     } catch (err) {
       console.warn('Manual cloud sync failed:', err);
@@ -4293,6 +4435,16 @@ export default function App() {
                     >
                       <Text style={styles.settingsCompactIconBtnText}>📥</Text>
                     </TouchableOpacity>
+
+                    {Platform.OS === 'web' && (
+                      <TouchableOpacity
+                        activeOpacity={0.8}
+                        style={styles.settingsCompactHalfBtn}
+                        onPress={handleOpenIosWidgetModal}
+                      >
+                        <Text style={styles.settingsCompactIconBtnText}>🍎</Text>
+                      </TouchableOpacity>
+                    )}
 
                     <TouchableOpacity
                       activeOpacity={0.8}
@@ -6331,6 +6483,43 @@ export default function App() {
                 </TouchableOpacity>
               </View>
 
+              {/* Inline Free Time Duration Selector (1h - 8h) synced with Settings -> Interface */}
+              <View style={styles.freeTimeDurationInlineBar}>
+                <Text style={styles.freeTimeDurationInlineLabel}>
+                  {t.freeTimeDurationInlineLabel}
+                </Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.freeTimeDurationInlineChipsRow}
+                >
+                  {FREE_TIME_DURATION_OPTIONS.map((hrs) => {
+                    const isSelected = freeTimeDuration === hrs;
+                    return (
+                      <TouchableOpacity
+                        key={`ft-inline-${hrs}`}
+                        activeOpacity={0.8}
+                        style={[
+                          styles.freeTimeDurationInlineChip,
+                          isSelected && styles.freeTimeDurationInlineChipActive,
+                        ]}
+                        onPress={() => setFreeTimeDuration(hrs)}
+                      >
+                        <Text
+                          style={[
+                            styles.freeTimeDurationInlineChipText,
+                            isSelected &&
+                              styles.freeTimeDurationInlineChipTextActive,
+                          ]}
+                        >
+                          {hrs}h
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+
               {trackedCourseIds.length === 0 ? (
                 <View style={styles.emptyFreeTimeBox}>
                   <Text style={styles.emptyFreeTimeTitle}>
@@ -7589,6 +7778,125 @@ export default function App() {
           </View>
         </Modal>
 
+        {/* MODAL 9B: iOS HOME SCREEN WIDGET GENERATOR (SCRIPTABLE MeatSpoon.js) */}
+        <Modal
+          visible={iosWidgetModalVisible}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setIosWidgetModalVisible(false)}
+        >
+          <View style={styles.modalBackdrop}>
+            <View style={styles.settingsModalCard}>
+              <View style={styles.settingsHeaderRow}>
+                <View style={{ flex: 1, marginRight: 8 }}>
+                  <Text style={styles.settingsHeaderTitle}>
+                    {t.iosWidgetModalTitle}
+                  </Text>
+                  <Text style={styles.settingsHeaderSubtitle}>
+                    {t.iosWidgetModalSub}
+                  </Text>
+                </View>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    style={[
+                      styles.iosWidgetHelpIconBtn,
+                      iosWidgetHelpOpen && styles.iosWidgetHelpIconBtnActive,
+                    ]}
+                    onPress={() => setIosWidgetHelpOpen((prev) => !prev)}
+                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                  >
+                    <Text
+                      style={[
+                        styles.iosWidgetHelpIconText,
+                        iosWidgetHelpOpen && { color: '#FFFFFF' },
+                      ]}
+                    >
+                      ?
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => setIosWidgetModalVisible(false)}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <Text style={styles.settingsHeaderCloseIcon}>✕</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              <ScrollView
+                style={{ maxHeight: 420 }}
+                showsVerticalScrollIndicator={false}
+              >
+                {iosWidgetHelpOpen && (
+                  <View style={styles.iosWidgetHelpCard}>
+                    <Text style={styles.iosWidgetHelpCardTitle}>
+                      {t.iosWidgetHelpTitle}
+                    </Text>
+                    {t.iosWidgetHelpSteps.map((step, idx) => (
+                      <Text
+                        key={`ios-step-${idx}`}
+                        style={[
+                          styles.iosWidgetHelpStepText,
+                          t.isHe && { textAlign: 'right' },
+                        ]}
+                      >
+                        {step}
+                      </Text>
+                    ))}
+                  </View>
+                )}
+
+                <View style={styles.settingsGroupBox}>
+                  <View style={styles.iosWidgetBodyBox}>
+                    <Text style={styles.iosWidgetStatusText}>
+                      {iosWidgetSyncing
+                        ? t.iosWidgetSyncingText
+                        : t.iosWidgetReadyText}
+                    </Text>
+
+                    <TouchableOpacity
+                      activeOpacity={0.85}
+                      style={styles.iosWidgetPrimaryBtn}
+                      disabled={iosWidgetSyncing}
+                      onPress={handleDownloadIosWidgetScript}
+                    >
+                      <Text style={styles.iosWidgetPrimaryBtnText}>
+                        {t.iosWidgetDownloadBtn}
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      activeOpacity={0.85}
+                      style={styles.iosWidgetSecondaryBtn}
+                      disabled={iosWidgetSyncing}
+                      onPress={handleCopyIosWidgetScript}
+                    >
+                      <Text style={styles.iosWidgetSecondaryBtnText}>
+                        {t.iosWidgetCopyBtn}
+                      </Text>
+                    </TouchableOpacity>
+
+                    {!currentUser && (
+                      <Text style={styles.iosWidgetSignInHintText}>
+                        {t.iosWidgetSignInHint}
+                      </Text>
+                    )}
+                  </View>
+                </View>
+              </ScrollView>
+
+              <TouchableOpacity
+                style={styles.settingsCloseBtn}
+                activeOpacity={0.85}
+                onPress={() => setIosWidgetModalVisible(false)}
+              >
+                <Text style={styles.settingsCloseBtnText}>{t.btnClose}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+
         {/* PLATFORM MOODLE SYNC RUNTIME (NATIVE WEBVIEW MODAL + SILENT BACKGROUND SYNC) */}
         <MoodleSync mode="runtime" {...moodleSyncSharedProps} />
 
@@ -8440,6 +8748,133 @@ function createAppStyles(
       color: '#FFFFFF',
       fontSize: 11.5,
       fontWeight: '800',
+    },
+    freeTimeDurationInlineBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginBottom: 10,
+      paddingVertical: 6,
+      paddingHorizontal: 10,
+      borderRadius: 10,
+      backgroundColor: theme.cardAltBg,
+      borderWidth: 1,
+      borderColor: theme.settingsBorder,
+    },
+    freeTimeDurationInlineLabel: {
+      color: theme.textSecondary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    freeTimeDurationInlineChipsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    freeTimeDurationInlineChip: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 999,
+      backgroundColor: theme.settingsControlBg,
+      borderWidth: 1,
+      borderColor: theme.settingsBorder,
+    },
+    freeTimeDurationInlineChipActive: {
+      backgroundColor: '#2563EB',
+      borderColor: '#60A5FA',
+    },
+    freeTimeDurationInlineChipText: {
+      color: theme.textSecondary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    freeTimeDurationInlineChipTextActive: {
+      color: '#FFFFFF',
+      fontWeight: '800',
+    },
+    iosWidgetHelpIconBtn: {
+      width: 26,
+      height: 26,
+      borderRadius: 13,
+      borderWidth: 1.5,
+      borderColor: '#3B82F6',
+      backgroundColor: theme.settingsControlBg,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    iosWidgetHelpIconBtnActive: {
+      backgroundColor: '#2563EB',
+      borderColor: '#60A5FA',
+    },
+    iosWidgetHelpIconText: {
+      color: '#3B82F6',
+      fontSize: 13.5,
+      fontWeight: '800',
+    },
+    iosWidgetHelpCard: {
+      backgroundColor: theme.cardAltBg,
+      borderWidth: 1,
+      borderColor: '#3B82F6',
+      borderRadius: 10,
+      padding: 12,
+      marginBottom: 10,
+      gap: 6,
+    },
+    iosWidgetHelpCardTitle: {
+      color: theme.textPrimary,
+      fontSize: 13,
+      fontWeight: '800',
+      marginBottom: 2,
+    },
+    iosWidgetHelpStepText: {
+      color: theme.textSecondary,
+      fontSize: 12,
+      lineHeight: 17,
+    },
+    iosWidgetBodyBox: {
+      padding: 14,
+      gap: 10,
+    },
+    iosWidgetStatusText: {
+      color: theme.textSecondary,
+      fontSize: 12,
+      fontWeight: '700',
+      textAlign: 'center',
+    },
+    iosWidgetPrimaryBtn: {
+      backgroundColor: '#2563EB',
+      borderRadius: 10,
+      paddingVertical: 11,
+      paddingHorizontal: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    iosWidgetPrimaryBtnText: {
+      color: '#FFFFFF',
+      fontSize: 13.5,
+      fontWeight: '800',
+    },
+    iosWidgetSecondaryBtn: {
+      backgroundColor: theme.settingsControlBg,
+      borderWidth: 1,
+      borderColor: theme.settingsBorder,
+      borderRadius: 10,
+      paddingVertical: 10,
+      paddingHorizontal: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    iosWidgetSecondaryBtnText: {
+      color: theme.textPrimary,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    iosWidgetSignInHintText: {
+      color: theme.textMuted,
+      fontSize: 11,
+      lineHeight: 15,
+      textAlign: 'center',
+      marginTop: 2,
     },
     settingsSkinsGrid: {
       flexDirection: 'row',

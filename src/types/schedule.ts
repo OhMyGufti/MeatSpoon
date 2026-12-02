@@ -111,4 +111,5 @@ export interface LocalBackupPayload {
     | 'notebook'
     | 'papercuts';
   appLanguage?: 'en' | 'he';
+  widgetToken?: string;
 }
