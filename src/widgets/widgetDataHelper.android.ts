@@ -41,6 +41,32 @@ export interface WidgetPinnedTaskItem {
   dueTimeLabel: string;
 }
 
+export interface WidgetOpenTaskItem {
+  id: string;
+  title: string;
+  courseLabel: string;
+  color: `#${string}`;
+  dueLabel: string;
+  remainingLabel: string;
+  isOverdue: boolean;
+  isUrgent: boolean;
+}
+
+export type WidgetTasksListItem =
+  | {
+      kind: 'courseHeader';
+      bundleKey: string;
+      courseLabel: string;
+      countLabel: string;
+      color: `#${string}`;
+      hasOverdue: boolean;
+    }
+  | {
+      kind: 'task';
+      task: WidgetOpenTaskItem;
+      showCourseLabel: boolean;
+    };
+
 export type WidgetTimelineListItem =
   | {
       kind: 'event';
@@ -78,6 +104,12 @@ export interface AndroidWidgetSnapshot {
   emptySubText: string;
   pinnedTodayTasks: WidgetPinnedTaskItem[];
   timelineItems: WidgetTimelineListItem[];
+  tasksWidgetHeaderTitle: string;
+  tasksWidgetCountLabel: string;
+  tasksWidgetEmptyTitle: string;
+  tasksWidgetEmptySub: string;
+  tasksWidgetItems: WidgetTasksListItem[];
+  groupTasksByCourse: boolean;
   freeTimeDuration: number;
   hasFreeTimeInWindow: boolean;
   widgetShowTimeAxis: boolean;
@@ -414,6 +446,14 @@ export async function loadAndroidWidgetSnapshot(
   const dismissedTaskIds: string[] = Array.isArray(parsed.dismissedTaskIds)
     ? parsed.dismissedTaskIds
     : [];
+  const minimizedTaskIdsSet = new Set<string>(
+    Array.isArray(parsed.minimizedTaskIds)
+      ? parsed.minimizedTaskIds.filter(
+          (id): id is string => typeof id === 'string' && Boolean(id.trim())
+        )
+      : []
+  );
+  const groupTasksByCourse = Boolean(parsed.groupTasksByCourse);
   const hiddenKeys: Record<string, boolean> =
     parsed.hiddenKeys && typeof parsed.hiddenKeys === 'object'
       ? parsed.hiddenKeys
@@ -514,13 +554,186 @@ export async function loadAndroidWidgetSnapshot(
   const mm = String(now.getMonth() + 1).padStart(2, '0');
   const dayHeaderLabel = `${t.days7[todayDay] || DAY_NAMES[todayDay] || 'Today'} ${dd}/${mm}`;
 
-  // 1. Resolve today's active (non-DONE) pinned tasks
+  // 1. Resolve today's active (non-DONE) pinned tasks for DailyScheduleWidget
   const activeTasks = tasks.filter(
-    (t) =>
-      !dismissedTaskIds.includes(t.id) &&
-      !isTaskDismissed(t, dismissedTaskIds) &&
-      !hiddenKeys[t.relationKey]
+    (tsk) =>
+      !dismissedTaskIds.includes(tsk.id) &&
+      !isTaskDismissed(tsk, dismissedTaskIds) &&
+      !hiddenKeys[tsk.relationKey]
   );
+
+  // 1b. Resolve all open, visible (non-completed, non-dismissed, non-minimized) tasks for MyTasksWidget
+  const nowMs = now.getTime();
+  const openVisibleTasks = tasks
+    .filter(
+      (tsk) =>
+        !dismissedTaskIds.includes(tsk.id) &&
+        !isTaskDismissed(tsk, dismissedTaskIds) &&
+        !minimizedTaskIdsSet.has(tsk.id)
+    )
+    .sort((a, b) => {
+      const msA = new Date(a.deadlineISO).getTime();
+      const msB = new Date(b.deadlineISO).getTime();
+      if (Number.isNaN(msA) && Number.isNaN(msB)) return 0;
+      if (Number.isNaN(msA)) return 1;
+      if (Number.isNaN(msB)) return -1;
+      return msA - msB;
+    });
+
+  const formatCompactTaskDue = (deadlineISO: string): string => {
+    const d = new Date(deadlineISO);
+    if (Number.isNaN(d.getTime())) return deadlineISO;
+    const dayStr = t.days7[d.getDay()] || DAY_NAMES[d.getDay()] || '';
+    const dStr = String(d.getDate()).padStart(2, '0');
+    const mStr = String(d.getMonth() + 1).padStart(2, '0');
+    const hStr = String(d.getHours()).padStart(2, '0');
+    const minStr = String(d.getMinutes()).padStart(2, '0');
+    return `${dayStr} ${dStr}/${mStr} • ${hStr}:${minStr}`;
+  };
+
+  const resolveTaskCourseMeta = (tsk: CourseTask) => {
+    const rawCourseId = (tsk.courseId || '').trim();
+    const normCourseId = rawCourseId
+      ? rawCourseId.replace(/^0+/, '') || rawCourseId
+      : '';
+    const rawTitle = (tsk.courseTitle || tsk.groupTitle || '').trim();
+    const isGenericTitle =
+      !rawTitle ||
+      rawTitle.toLowerCase() === 'course' ||
+      rawTitle.toLowerCase() === 'course tasks' ||
+      rawTitle.toLowerCase() === 'general';
+
+    const matchedEv = events.find(
+      (e) =>
+        getEventRelationKey(e) === tsk.relationKey ||
+        (rawCourseId && doesCourseIdMatch(e.courseId, rawCourseId)) ||
+        (!isGenericTitle &&
+          e.title &&
+          e.title.trim().toLowerCase() === rawTitle.toLowerCase())
+    );
+
+    const matchedCourseTitle = matchedEv
+      ? matchedEv.courseId
+        ? matchedEv.title
+        : matchedEv.lecturer || matchedEv.title
+      : '';
+
+    const resolvedCourseId = matchedEv?.courseId || rawCourseId || '';
+    const resolvedCourseName =
+      matchedCourseTitle || (!isGenericTitle ? rawTitle : t.generalBundleLabel);
+
+    const bundleKey = normCourseId
+      ? `course:${normCourseId}`
+      : !isGenericTitle
+      ? `title:${rawTitle.toLowerCase()}`
+      : 'general';
+
+    const color = normalizeHexForWidget(
+      bundleKey === 'general' && isGenericTitle && !matchedEv
+        ? '#6B7280'
+        : tsk.color || matchedEv?.color || palette[0]
+    );
+
+    const courseLabel = resolvedCourseId
+      ? `${resolvedCourseId} • ${resolvedCourseName}`
+      : resolvedCourseName;
+
+    return {
+      bundleKey,
+      courseLabel,
+      color,
+    };
+  };
+
+  const tasksWidgetItems: WidgetTasksListItem[] = [];
+  if (!groupTasksByCourse) {
+    for (const tsk of openVisibleTasks) {
+      const meta = resolveTaskCourseMeta(tsk);
+      const cd = t.formatWidgetTaskCountdown(tsk.deadlineISO, nowMs);
+      tasksWidgetItems.push({
+        kind: 'task',
+        showCourseLabel: true,
+        task: {
+          id: tsk.id,
+          title: tsk.title,
+          courseLabel: meta.courseLabel,
+          color: meta.color,
+          dueLabel: formatCompactTaskDue(tsk.deadlineISO),
+          remainingLabel: cd.text,
+          isOverdue: cd.isOverdue,
+          isUrgent: cd.isUrgent,
+        },
+      });
+    }
+  } else {
+    const bundleMap = new Map<
+      string,
+      {
+        bundleKey: string;
+        courseLabel: string;
+        color: `#${string}`;
+        earliestMs: number;
+        hasOverdue: boolean;
+        items: WidgetOpenTaskItem[];
+      }
+    >();
+
+    for (const tsk of openVisibleTasks) {
+      const meta = resolveTaskCourseMeta(tsk);
+      const cd = t.formatWidgetTaskCountdown(tsk.deadlineISO, nowMs);
+      const dueMs = new Date(tsk.deadlineISO).getTime();
+      const safeMs = Number.isNaN(dueMs) ? Number.MAX_SAFE_INTEGER : dueMs;
+
+      const openItem: WidgetOpenTaskItem = {
+        id: tsk.id,
+        title: tsk.title,
+        courseLabel: meta.courseLabel,
+        color: meta.color,
+        dueLabel: formatCompactTaskDue(tsk.deadlineISO),
+        remainingLabel: cd.text,
+        isOverdue: cd.isOverdue,
+        isUrgent: cd.isUrgent,
+      };
+
+      if (!bundleMap.has(meta.bundleKey)) {
+        bundleMap.set(meta.bundleKey, {
+          bundleKey: meta.bundleKey,
+          courseLabel: meta.courseLabel,
+          color: meta.color,
+          earliestMs: safeMs,
+          hasOverdue: cd.isOverdue,
+          items: [openItem],
+        });
+      } else {
+        const b = bundleMap.get(meta.bundleKey)!;
+        b.items.push(openItem);
+        if (safeMs < b.earliestMs) b.earliestMs = safeMs;
+        if (cd.isOverdue) b.hasOverdue = true;
+      }
+    }
+
+    const sortedBundles = Array.from(bundleMap.values()).sort(
+      (a, b) => a.earliestMs - b.earliestMs
+    );
+
+    for (const bundle of sortedBundles) {
+      tasksWidgetItems.push({
+        kind: 'courseHeader',
+        bundleKey: bundle.bundleKey,
+        courseLabel: bundle.courseLabel,
+        countLabel: t.taskCountBadge(bundle.items.length),
+        color: bundle.color,
+        hasOverdue: bundle.hasOverdue,
+      });
+      for (const item of bundle.items) {
+        tasksWidgetItems.push({
+          kind: 'task',
+          showCourseLabel: false,
+          task: item,
+        });
+      }
+    }
+  }
 
   const pinnedTodayTasks: WidgetPinnedTaskItem[] = [];
   for (const tsk of activeTasks) {
@@ -666,6 +879,12 @@ export async function loadAndroidWidgetSnapshot(
     emptySubText: t.widgetTapToOpen,
     pinnedTodayTasks,
     timelineItems,
+    tasksWidgetHeaderTitle: t.widgetMyTasksTitle,
+    tasksWidgetCountLabel: t.widgetOpenTasksCount(openVisibleTasks.length),
+    tasksWidgetEmptyTitle: t.widgetNoOpenTasksTitle,
+    tasksWidgetEmptySub: t.widgetTapToOpenTasks,
+    tasksWidgetItems,
+    groupTasksByCourse,
     freeTimeDuration,
     hasFreeTimeInWindow,
     widgetShowTimeAxis,

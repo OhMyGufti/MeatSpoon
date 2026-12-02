@@ -60,6 +60,17 @@
               "targetCellHeight": 1,
               "resizeMode": "none",
               "updatePeriodMillis": 1800000
+            },
+            {
+              "name": "MyTasksWidget",
+              "label": "MeatSpoon - My Tasks",
+              "description": "Scrollable list of open assignments, due dates & remaining time",
+              "minWidth": "140dp",
+              "minHeight": "140dp",
+              "targetCellWidth": 3,
+              "targetCellHeight": 3,
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000
             }
           ]
         }

@@ -1088,5 +1088,79 @@ export function getAppStrings(lang: AppLanguage) {
     widgetTapToOpen: isHe ? 'לחץ לפתיחת MeatSpoon' : 'Tap to open MeatSpoon',
     widgetDueCount: (count: number) =>
       isHe ? `${count} להגשה` : `${count} due`,
+    widgetMyTasksTitle: isHe ? 'המטלות שלי' : 'My Tasks',
+    widgetOpenTasksCount: (count: number) =>
+      isHe
+        ? count === 1
+          ? 'פתוחה 1'
+          : `${count} פתוחות`
+        : `${count} open`,
+    widgetNoOpenTasksTitle: isHe
+      ? '🎉 אין מטלות פתוחות!'
+      : '🎉 No open tasks!',
+    widgetTapToOpenTasks: isHe
+      ? 'לחץ לפתיחת המטלות שלי'
+      : 'Tap to open My Tasks',
+    formatWidgetTaskCountdown: (
+      deadlineISO: string,
+      nowMs: number
+    ): { text: string; isOverdue: boolean; isUrgent: boolean } => {
+      const targetMs = new Date(deadlineISO).getTime();
+      if (Number.isNaN(targetMs)) {
+        return { text: '', isOverdue: false, isUrgent: false };
+      }
+      const diffMs = targetMs - nowMs;
+      if (diffMs <= 0) {
+        const overdueMins = Math.floor(Math.abs(diffMs) / 60000);
+        const overdueDays = Math.floor(overdueMins / (60 * 24));
+        const overdueHours = Math.floor((overdueMins % (60 * 24)) / 60);
+        const remMins = overdueMins % 60;
+        return {
+          text: isHe
+            ? overdueDays > 0
+              ? `באיחור ${overdueDays}י׳ ${overdueHours}ש׳`
+              : overdueHours > 0
+              ? `באיחור ${overdueHours}ש׳ ${remMins}ד׳`
+              : `באיחור ${Math.max(1, remMins)}ד׳`
+            : overdueDays > 0
+            ? `Overdue ${overdueDays}d ${overdueHours}h`
+            : overdueHours > 0
+            ? `Overdue ${overdueHours}h ${remMins}m`
+            : `Overdue ${Math.max(1, remMins)}m`,
+          isOverdue: true,
+          isUrgent: true,
+        };
+      }
+      const totalMins = Math.floor(diffMs / 60000);
+      const days = Math.floor(totalMins / (60 * 24));
+      const hours = Math.floor((totalMins % (60 * 24)) / 60);
+      const mins = totalMins % 60;
+      const isUrgent = days < 2;
+      if (days > 0) {
+        return {
+          text: isHe
+            ? `נותרו ${days}י׳ ${hours}ש׳`
+            : `${days}d ${hours}h left`,
+          isOverdue: false,
+          isUrgent,
+        };
+      }
+      if (hours > 0) {
+        return {
+          text: isHe
+            ? `נותרו ${hours}ש׳ ${mins}ד׳`
+            : `${hours}h ${mins}m left`,
+          isOverdue: false,
+          isUrgent: true,
+        };
+      }
+      return {
+        text: isHe
+          ? `נותרו ${Math.max(1, mins)}ד׳`
+          : `${Math.max(1, mins)}m left`,
+        isOverdue: false,
+        isUrgent: true,
+      };
+    },
   };
 }

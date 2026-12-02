@@ -11,6 +11,7 @@ import {
 } from 'react-native-android-widget';
 import { DailyScheduleWidget } from '../widgets/DailyScheduleWidget.android';
 import { FreeTimeWidget } from '../widgets/FreeTimeWidget.android';
+import { MyTasksWidget } from '../widgets/MyTasksWidget.android';
 import { loadAndroidWidgetSnapshot } from '../widgets/widgetDataHelper.android';
 
 let isTaskHandlerRegistered = false;
@@ -80,6 +81,9 @@ async function handleAndroidWidgetTask(
           />
         );
         break;
+      case 'MyTasksWidget':
+        renderWidget(<MyTasksWidget snapshot={snapshot} />);
+        break;
       default:
         renderWidget(
           renderErrorFallbackWidget(`Unknown widget: ${widgetInfo.widgetName}`)
@@ -137,6 +141,10 @@ export async function refreshAllWidgets(): Promise<void> {
             primaryColor={snapshot.primaryColor}
           />
         ),
+      }),
+      requestWidgetUpdate({
+        widgetName: 'MyTasksWidget',
+        renderWidget: () => <MyTasksWidget snapshot={snapshot} />,
       }),
     ]);
   } catch (err) {

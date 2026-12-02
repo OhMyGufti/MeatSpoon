@@ -1470,8 +1470,11 @@ export default function App() {
 
     const handleDeepLinkUrl = (url?: string | null) => {
       if (!url) return;
-      if (url.toLowerCase().includes('free-time')) {
+      const lower = url.toLowerCase();
+      if (lower.includes('free-time')) {
         handleOpenFreeTimeFinderRef.current();
+      } else if (lower.includes('my-tasks')) {
+        handleOpenMyTasksModalRef.current();
       }
     };
 
@@ -2640,6 +2643,7 @@ export default function App() {
       ASYNC_STORAGE_KEY,
       JSON.stringify(restoredPayload)
     );
+    await refreshAllWidgets();
     return restoredPayload;
   };
 

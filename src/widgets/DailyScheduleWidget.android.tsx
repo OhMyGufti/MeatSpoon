@@ -32,7 +32,7 @@ function toHexWithAlpha(hex: `#${string}`, alphaHex: string): `#${string}` {
 /**
  * Builds a lightweight SVG background pattern string for the active `calendarSkin`.
  */
-function buildWidgetSkinBackgroundSvg(
+export function buildWidgetSkinBackgroundSvg(
   skin: CalendarSkin,
   isDark: boolean
 ): string | null {
