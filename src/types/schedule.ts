@@ -2,6 +2,7 @@
 import type { PaletteMode, ThemeMode } from '../utils/colorPalette';
 
 export type DayOfWeek = 0 | 1 | 2 | 3 | 4; // 0 = Sunday, 4 = Thursday
+export type ExamNameMode = 'number' | 'name';
 
 export interface CourseExam {
   id: string;
@@ -98,6 +99,11 @@ export interface LocalBackupPayload {
   dismissedTaskIds?: string[];
   minimizedTaskIds?: string[];
   expandedFutureTaskIds?: string[];
+  showExamBar?: boolean;
+  showExamsOnCalendar?: boolean;
+  examNameMode?: ExamNameMode;
+  examColor?: string;
+  hideExams?: boolean;
   hideExamDatesBar?: boolean;
   examBarColor?: string;
   customPaletteEnabled?: boolean;

@@ -579,6 +579,7 @@ export interface SkinnedEventCardProps {
   isHighlighted: boolean;
   isDimmed: boolean;
   isExam: boolean;
+  examOutlineColor?: string;
   isTask: boolean;
   isDarkTheme: boolean;
   onPress: () => void;
@@ -600,11 +601,13 @@ export const SkinnedEventCard: React.FC<SkinnedEventCardProps> = ({
   isHighlighted,
   isDimmed,
   isExam,
+  examOutlineColor,
   isTask,
   isDarkTheme,
   onPress,
 }) => {
   const baseColor = event.color || '#3B82F6';
+  const resolvedExamOutlineColor = examOutlineColor || '#DC2626';
   const cardHeight = Math.max(height - 2, 22);
 
   const deterministicTilt = useMemo(
@@ -808,11 +811,11 @@ export const SkinnedEventCard: React.FC<SkinnedEventCardProps> = ({
         borderBottomWidth: 3,
         borderLeftWidth: 3,
         borderRightWidth: 3,
-        borderColor: '#DC2626',
-        borderTopColor: '#DC2626',
-        borderBottomColor: '#DC2626',
-        borderLeftColor: '#DC2626',
-        borderRightColor: '#DC2626',
+        borderColor: resolvedExamOutlineColor,
+        borderTopColor: resolvedExamOutlineColor,
+        borderBottomColor: resolvedExamOutlineColor,
+        borderLeftColor: resolvedExamOutlineColor,
+        borderRightColor: resolvedExamOutlineColor,
       }
     : isTask
     ? {

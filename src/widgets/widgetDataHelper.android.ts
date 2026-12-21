@@ -128,6 +128,7 @@ export interface AndroidWidgetSnapshot {
   widgetEmptyCardBg: `#${string}`;
   widgetBodyTextColor: `#${string}`;
   widgetMutedTextColor: `#${string}`;
+  examOutlineColor: `#${string}`;
 }
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -464,6 +465,24 @@ export async function loadAndroidWidgetSnapshot(
       : []
   );
   const groupTasksByCourse = Boolean(parsed.groupTasksByCourse);
+  const showExamsOnCalendar =
+    typeof parsed.showExamsOnCalendar === 'boolean'
+      ? parsed.showExamsOnCalendar
+      : typeof parsed.hideExams === 'boolean'
+      ? !parsed.hideExams
+      : true;
+  const hideExams = !showExamsOnCalendar;
+  const rawExamColor =
+    typeof parsed.examColor === 'string'
+      ? parsed.examColor.trim()
+      : typeof parsed.examBarColor === 'string' &&
+        parsed.examBarColor.trim().toUpperCase() !== '#FEF2F2'
+      ? parsed.examBarColor.trim()
+      : '';
+  const examOutlineColor = normalizeHexForWidget(
+    (rawExamColor && normalizeHexColor(rawExamColor)) || '#DC2626',
+    '#DC2626'
+  );
   const hiddenKeys: Record<string, boolean> =
     parsed.hiddenKeys && typeof parsed.hiddenKeys === 'object'
       ? parsed.hiddenKeys
@@ -780,6 +799,7 @@ export async function loadAndroidWidgetSnapshot(
     .filter((ev) => {
       if (hiddenKeys[getEventRelationKey(ev)]) return false;
       if (ev.type === 'Exam') {
+        if (hideExams) return false;
         return ev.examDateISO === todayISO;
       }
       return ev.day === todayDay;
@@ -915,5 +935,6 @@ export async function loadAndroidWidgetSnapshot(
     widgetEmptyCardBg,
     widgetBodyTextColor,
     widgetMutedTextColor,
+    examOutlineColor,
   };
 }

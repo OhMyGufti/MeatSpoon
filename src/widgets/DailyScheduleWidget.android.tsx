@@ -262,6 +262,7 @@ function renderEventItemRow(
   rowBg: `#${string}`,
   mutedColor: `#${string}`,
   calendarSkin: CalendarSkin,
+  examOutlineColor: `#${string}`,
   explicitCardHeightDp?: number,
   rowPaddingVertical = 2
 ) {
@@ -315,11 +316,11 @@ function renderEventItemRow(
             borderBottomWidth: 2,
             borderLeftWidth: 2,
             borderRightWidth: 2,
-            borderTopColor: '#DC2626' as `#${string}`,
-            borderBottomColor: '#DC2626' as `#${string}`,
-            borderLeftColor: '#DC2626' as `#${string}`,
-            borderRightColor: '#DC2626' as `#${string}`,
-            borderColor: '#DC2626' as `#${string}`,
+            borderTopColor: examOutlineColor,
+            borderBottomColor: examOutlineColor,
+            borderLeftColor: examOutlineColor,
+            borderRightColor: examOutlineColor,
+            borderColor: examOutlineColor,
           }
         : null;
 
@@ -748,6 +749,7 @@ export function DailyScheduleWidget({
       rowBg,
       mutedTextColor,
       calendarSkin,
+      snapshot.examOutlineColor || ('#DC2626' as `#${string}`),
       fittedHeights ? fittedHeights[idx] : undefined,
       fitToLength ? 1 : 2
     );

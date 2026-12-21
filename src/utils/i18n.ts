@@ -312,22 +312,20 @@ export function getAppStrings(lang: AppLanguage) {
     btnCustomPalette: isHe ? '🎨 ערכת צבעים' : '🎨 Custom Palette',
     calendarSkinBtn: isHe ? '🖼️ עיצוב מערכת' : '🖼️ Calendar Skin',
     btnCalendarSkin: isHe ? '🖼️ עיצוב מערכת' : '🖼️ Calendar Skin',
-    btnExamBarColor: isHe ? '📝 צבע סרגל מבחנים' : '📝 Exam Bar Color',
-    examBarColorModalTitle: isHe
-      ? '📝 צבע סרגל מבחנים'
-      : '📝 Exam Bar Color',
+    btnExamBarColor: isHe ? '📝 צבע מבחנים' : '📝 Exam Color',
+    examBarColorModalTitle: isHe ? '📝 צבע מבחנים' : '📝 Exam Color',
     examBarColorModalSub: (hex: string) =>
       isHe
-        ? `צבע תגיות המבחנים בסרגל העליון מעל היומן (${hex})`
-        : `Top exam dates pills strip above the calendar (${hex})`,
+        ? `צבע המסגרת של סרגל המבחנים וכרטיסי המבחן בלוח השנה (${hex})`
+        : `Outline color for top exam bar & calendar exam cards (${hex})`,
     toastExamBarColorUpdated: (hex: string) =>
       isHe
-        ? `צבע סרגל המבחנים עודכן ל-${hex}`
-        : `Exam bar color updated to ${hex}`,
+        ? `צבע המבחנים עודכן ל-${hex}`
+        : `Exam color updated to ${hex}`,
     toastExamBarColorReset: (hex: string) =>
       isHe
-        ? `צבע סרגל המבחנים אופס לברירת מחדל (${hex})`
-        : `Reset exam bar color to default (${hex})`,
+        ? `צבע המבחנים אופס לברירת מחדל (${hex})`
+        : `Reset exam color to default (${hex})`,
 
     // Appearance Sub-Modals
     primaryColorModalTitle: isHe ? '🎨 צבע ראשי' : '🎨 Primary Color',
@@ -532,9 +530,33 @@ export function getAppStrings(lang: AppLanguage) {
       ? 'כפתור זמן פנוי צף'
       : 'Floating Free Time',
     floatingMyTasksLabel: isHe ? 'כפתור מטלות צף' : 'Floating My Tasks',
-    hideExamDatesBarLabel: isHe
-      ? 'הסתר סרגל מבחנים'
-      : 'Hide Exam Dates Bar',
+    hideExamsLabel: isHe ? 'הסתר מבחנים' : 'Hide Exams',
+    hideExamDatesBarLabel: isHe ? 'הסתר מבחנים' : 'Hide Exams',
+    examsSettingsBtnLabel: isHe ? '📝 מבחנים' : '📝 Exams',
+    examsSettingsBtnSub: (
+      showBar: boolean,
+      showCal: boolean,
+      nameMode: 'number' | 'name'
+    ) =>
+      isHe
+        ? `סרגל: ${showBar ? 'מוצג' : 'מוסתר'} • לוח שנה: ${
+            showCal ? 'מוצג' : 'מוסתר'
+          } • ${nameMode === 'name' ? 'שם קורס' : 'מספר קורס'}`
+        : `Bar: ${showBar ? 'On' : 'Off'} • Calendar: ${
+            showCal ? 'On' : 'Off'
+          } • ${nameMode === 'name' ? 'Course Name' : 'Course Number'}`,
+    examsModalTitle: isHe ? '📝 מבחנים' : '📝 Exams',
+    examsModalSub: isHe
+      ? 'הגדרות סרגל המבחנים, כרטיסי המבחן בלוח השנה, שם וצבע מסגרת'
+      : 'Configure top exam bar, calendar exam cards, name & outline color',
+    showExamBarLabel: isHe ? 'הצג סרגל מבחנים' : 'Show Exam Bar',
+    showExamsOnCalendarLabel: isHe
+      ? 'הצג מבחנים בלוח השנה'
+      : 'Show Exams on Calendar',
+    examNameLabel: isHe ? 'שם המבחן' : 'Exam Name',
+    examNameCourseNumber: isHe ? 'מספר קורס' : 'Course Number',
+    examNameCourseName: isHe ? 'שם קורס' : 'Course Name',
+    examColorLabel: isHe ? 'צבע מבחנים' : 'Exam Color',
     widgetSideTimeAxisLabel: isHe
       ? 'הצג ציר שעות בווידג׳ט'
       : 'Widget Side Time Axis',

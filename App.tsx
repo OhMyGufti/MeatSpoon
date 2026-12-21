@@ -34,6 +34,7 @@ import {
   CourseExam,
   CourseTask,
   DayOfWeek,
+  ExamNameMode,
 } from './src/types/schedule';
 import { layoutDayEvents } from './src/utils/overlapLayout';
 import {
@@ -138,7 +139,8 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu'];
 const RTL_DAY_INDICES: DayOfWeek[] = [4, 3, 2, 1, 0];
 // Full 7-day RTL order for Monthly View (Saturday = 6 on far left ... Sunday = 0 on far right)
 const RTL_MONTH_DAY_INDICES = [6, 5, 4, 3, 2, 1, 0] as const;
-const DEFAULT_EXAM_BAR_COLOR = '#FEF2F2';
+const DEFAULT_EXAM_OUTLINE_COLOR = '#DC2626';
+const LEGACY_DEFAULT_EXAM_BAR_COLOR = '#FEF2F2';
 
 const START_HOUR = 8;
 const END_HOUR = 20;
@@ -566,6 +568,8 @@ export default function App() {
     useState(false);
   const [examBarColorModalVisible, setExamBarColorModalVisible] =
     useState(false);
+  const [examsSettingsModalVisible, setExamsSettingsModalVisible] =
+    useState(false);
   const [legacyBackupModalVisible, setLegacyBackupModalVisible] =
     useState(false);
   const [groupFilterModalVisible, setGroupFilterModalVisible] = useState(false);
@@ -598,12 +602,12 @@ export default function App() {
   const [expandedFutureTaskIds, setExpandedFutureTaskIds] = useState<
     Record<string, boolean>
   >({});
-  const [hideExamDatesBar, setHideExamDatesBar] = useState<boolean>(false);
-  const [examBarColor, setExamBarColor] = useState<string>(
-    DEFAULT_EXAM_BAR_COLOR
-  );
-  const [examBarColorInput, setExamBarColorInput] = useState<string>(
-    DEFAULT_EXAM_BAR_COLOR
+  const [showExamBar, setShowExamBar] = useState<boolean>(true);
+  const [showExamsOnCalendar, setShowExamsOnCalendar] = useState<boolean>(true);
+  const [examNameMode, setExamNameMode] = useState<ExamNameMode>('number');
+  const [examColor, setExamColor] = useState<string>('');
+  const [examColorInput, setExamColorInput] = useState<string>(
+    DEFAULT_EXAM_OUTLINE_COLOR
   );
   const [clockPickerTarget, setClockPickerTarget] = useState<
     'start' | 'end' | null
@@ -715,6 +719,9 @@ export default function App() {
   );
   useMenuBackHandler(examBarColorModalVisible, () =>
     setExamBarColorModalVisible(false)
+  );
+  useMenuBackHandler(examsSettingsModalVisible, () =>
+    setExamsSettingsModalVisible(false)
   );
   useMenuBackHandler(moodleOptionsModalVisible, () =>
     setMoodleOptionsModalVisible(false)
@@ -1325,14 +1332,44 @@ export default function App() {
             }
             setExpandedFutureTaskIds(loadedExpandedFuture);
           }
-          if (typeof parsed.hideExamDatesBar === 'boolean') {
-            setHideExamDatesBar(parsed.hideExamDatesBar);
+          if (typeof parsed.showExamBar === 'boolean') {
+            setShowExamBar(parsed.showExamBar);
+          } else if (typeof parsed.hideExams === 'boolean') {
+            setShowExamBar(!parsed.hideExams);
+          } else if (typeof parsed.hideExamDatesBar === 'boolean') {
+            setShowExamBar(!parsed.hideExamDatesBar);
           }
-          if (typeof parsed.examBarColor === 'string') {
-            const normExamBar = normalizeHexColor(parsed.examBarColor);
-            if (normExamBar) {
-              setExamBarColor(normExamBar);
-              setExamBarColorInput(normExamBar);
+          if (typeof parsed.showExamsOnCalendar === 'boolean') {
+            setShowExamsOnCalendar(parsed.showExamsOnCalendar);
+          } else if (typeof parsed.hideExams === 'boolean') {
+            setShowExamsOnCalendar(!parsed.hideExams);
+          }
+          if (
+            parsed.examNameMode === 'number' ||
+            parsed.examNameMode === 'name'
+          ) {
+            setExamNameMode(parsed.examNameMode);
+          }
+          if (typeof parsed.examColor === 'string') {
+            const trimmed = parsed.examColor.trim();
+            if (!trimmed) {
+              setExamColor('');
+              setExamColorInput(DEFAULT_EXAM_OUTLINE_COLOR);
+            } else {
+              const normExamCol = normalizeHexColor(trimmed);
+              if (normExamCol) {
+                setExamColor(normExamCol);
+                setExamColorInput(normExamCol);
+              }
+            }
+          } else if (typeof parsed.examBarColor === 'string') {
+            const normLegacy = normalizeHexColor(parsed.examBarColor);
+            if (
+              normLegacy &&
+              normLegacy.toUpperCase() !== LEGACY_DEFAULT_EXAM_BAR_COLOR
+            ) {
+              setExamColor(normLegacy);
+              setExamColorInput(normLegacy);
             }
           }
           const loadedMode: PaletteMode = isValidPaletteMode(
@@ -1424,8 +1461,10 @@ export default function App() {
     expandedFutureTaskIds: Object.keys(expandedFutureTaskIds).filter(
       (id) => expandedFutureTaskIds[id]
     ),
-    hideExamDatesBar,
-    examBarColor,
+    showExamBar,
+    showExamsOnCalendar,
+    examNameMode,
+    examColor,
     desiredCourseIds,
     lockedEvents,
     hiddenKeys,
@@ -1476,8 +1515,10 @@ export default function App() {
     dismissedTaskIds,
     minimizedTaskIds,
     expandedFutureTaskIds,
-    hideExamDatesBar,
-    examBarColor,
+    showExamBar,
+    showExamsOnCalendar,
+    examNameMode,
+    examColor,
     desiredCourseIds,
     lockedEvents,
     hiddenKeys,
@@ -1779,12 +1820,17 @@ export default function App() {
 
   // Convert tracked exams that fall within the currently viewed week into ScheduleEvent blocks
   const currentWeekExamEvents = useMemo(() => {
+    if (!showExamsOnCalendar) return [];
     const examEvents: ScheduleEvent[] = [];
     const fridayDate = new Date(currentWeekSunday);
     fridayDate.setDate(currentWeekSunday.getDate() + 5);
     const fridayISO = toLocalDateISO(fridayDate);
 
     for (const ex of trackedExams) {
+      const displayLabel =
+        examNameMode === 'name'
+          ? ex.courseName || ex.courseId
+          : ex.courseId || ex.courseName;
       // Match Sun - Thu columns directly
       const matchedDayIdx = currentWeekDates.findIndex(
         (wd) => wd.dateISO === ex.dateISO
@@ -1794,7 +1840,7 @@ export default function App() {
         examEvents.push({
           id: ex.id,
           courseId: ex.courseId,
-          title: `📝 EXAM: ${ex.courseName}`,
+          title: `📝 EXAM: ${displayLabel}`,
           type: 'Exam',
           lecturer: ex.moedLabel,
           location: `${ex.displayDate}`,
@@ -1809,7 +1855,7 @@ export default function App() {
         examEvents.push({
           id: ex.id,
           courseId: ex.courseId,
-          title: `📝 EXAM (Fri): ${ex.courseName}`,
+          title: `📝 EXAM (Fri): ${displayLabel}`,
           type: 'Exam',
           lecturer: ex.moedLabel,
           location: `Fri ${ex.displayDate}`,
@@ -1822,7 +1868,13 @@ export default function App() {
       }
     }
     return examEvents;
-  }, [trackedExams, currentWeekDates, currentWeekSunday]);
+  }, [
+    trackedExams,
+    currentWeekDates,
+    currentWeekSunday,
+    showExamsOnCalendar,
+    examNameMode,
+  ]);
 
   // Build unique active groups for the "My Courses" section, Custom Event group picker, and Task group picker
   const activeCourseItems = useMemo(() => {
@@ -2603,14 +2655,42 @@ export default function App() {
     for (const id of nextExpandedFutureTaskIdsList) {
       nextExpandedFutureTaskIdsMap[id] = true;
     }
-    const nextHideExamDatesBar =
-      typeof parsed.hideExamDatesBar === 'boolean'
-        ? parsed.hideExamDatesBar
-        : hideExamDatesBar;
-    const nextExamBarColor =
-      typeof parsed.examBarColor === 'string'
-        ? normalizeHexColor(parsed.examBarColor) || examBarColor
-        : examBarColor;
+    const nextShowExamBar =
+      typeof parsed.showExamBar === 'boolean'
+        ? parsed.showExamBar
+        : typeof parsed.hideExams === 'boolean'
+        ? !parsed.hideExams
+        : typeof parsed.hideExamDatesBar === 'boolean'
+        ? !parsed.hideExamDatesBar
+        : showExamBar;
+    const nextShowExamsOnCalendar =
+      typeof parsed.showExamsOnCalendar === 'boolean'
+        ? parsed.showExamsOnCalendar
+        : typeof parsed.hideExams === 'boolean'
+        ? !parsed.hideExams
+        : showExamsOnCalendar;
+    const nextExamNameMode: ExamNameMode =
+      parsed.examNameMode === 'number' || parsed.examNameMode === 'name'
+        ? parsed.examNameMode
+        : examNameMode;
+    const nextExamColor = (() => {
+      if (typeof parsed.examColor === 'string') {
+        const trimmed = parsed.examColor.trim();
+        if (!trimmed) return '';
+        return normalizeHexColor(trimmed) || examColor;
+      }
+      if (typeof parsed.examBarColor === 'string') {
+        const normLegacy = normalizeHexColor(parsed.examBarColor);
+        if (
+          normLegacy &&
+          normLegacy.toUpperCase() !== LEGACY_DEFAULT_EXAM_BAR_COLOR
+        ) {
+          return normLegacy;
+        }
+        return '';
+      }
+      return examColor;
+    })();
     const filteredIncomingTasks = incomingTasks;
 
     const nextPrimaryColor =
@@ -2718,9 +2798,11 @@ export default function App() {
     setDismissedTaskIds(nextDismissedTaskIds);
     setMinimizedTaskIds(nextMinimizedTaskIdsMap);
     setExpandedFutureTaskIds(nextExpandedFutureTaskIdsMap);
-    setHideExamDatesBar(nextHideExamDatesBar);
-    setExamBarColor(nextExamBarColor);
-    setExamBarColorInput(nextExamBarColor);
+    setShowExamBar(nextShowExamBar);
+    setShowExamsOnCalendar(nextShowExamsOnCalendar);
+    setExamNameMode(nextExamNameMode);
+    setExamColor(nextExamColor);
+    setExamColorInput(nextExamColor || DEFAULT_EXAM_OUTLINE_COLOR);
     setDesiredCourseIds(incomingDesired);
     setLockedEvents(incomingLocked);
     setHiddenKeys(nextHiddenKeys);
@@ -2764,8 +2846,10 @@ export default function App() {
       dismissedTaskIds: nextDismissedTaskIds,
       minimizedTaskIds: nextMinimizedTaskIdsList,
       expandedFutureTaskIds: nextExpandedFutureTaskIdsList,
-      hideExamDatesBar: nextHideExamDatesBar,
-      examBarColor: nextExamBarColor,
+      showExamBar: nextShowExamBar,
+      showExamsOnCalendar: nextShowExamsOnCalendar,
+      examNameMode: nextExamNameMode,
+      examColor: nextExamColor,
       desiredCourseIds: incomingDesired,
       lockedEvents: incomingLocked,
       hiddenKeys: nextHiddenKeys,
@@ -2906,8 +2990,10 @@ export default function App() {
     dismissedTaskIds,
     minimizedTaskIds,
     expandedFutureTaskIds,
-    hideExamDatesBar,
-    examBarColor,
+    showExamBar,
+    showExamsOnCalendar,
+    examNameMode,
+    examColor,
     desiredCourseIds,
     lockedEvents,
     hiddenKeys,
@@ -3615,72 +3701,111 @@ export default function App() {
     );
   };
 
-  // Feature: Exam Bar Color Customization handlers
+  // Feature: Exam Color Customization handlers (controls BOTH top Exam Bar & calendar Exam Card outlines)
   const handleApplyExamBarColor = (rawHex: string, showFeedback = true) => {
-    setExamBarColorInput(rawHex);
+    setExamColorInput(rawHex);
     const normalized = normalizeHexColor(rawHex);
     if (!normalized) {
       if (showFeedback) {
         showToastNotification(
-          'Please enter a valid HEX color (e.g. #FEF2F2).',
+          'Please enter a valid HEX color (e.g. #DC2626).',
           'warning'
         );
       }
       return;
     }
-    setExamBarColor(normalized);
-    setExamBarColorInput(normalized);
+    setExamColor(normalized);
+    setExamColorInput(normalized);
     if (showFeedback) {
       showToastNotification(t.toastExamBarColorUpdated(normalized), 'success');
     }
   };
 
   const handleExamBarColorTextChange = (text: string) => {
-    setExamBarColorInput(text);
+    setExamColorInput(text);
     const cleaned = text.trim().replace(/^#/, '');
     if (/^[0-9A-Fa-f]{6}$/.test(cleaned)) {
       const normalized = `#${cleaned.toUpperCase()}`;
-      setExamBarColor(normalized);
+      setExamColor(normalized);
     }
   };
 
   const handleResetExamBarColor = () => {
-    setExamBarColor(DEFAULT_EXAM_BAR_COLOR);
-    setExamBarColorInput(DEFAULT_EXAM_BAR_COLOR);
+    setExamColor('');
+    setExamColorInput(DEFAULT_EXAM_OUTLINE_COLOR);
     showToastNotification(
-      t.toastExamBarColorReset(DEFAULT_EXAM_BAR_COLOR),
+      t.toastExamBarColorReset(DEFAULT_EXAM_OUTLINE_COLOR),
       'success'
     );
   };
 
   const examBarResolvedColors = useMemo(() => {
-    const baseHex = normalizeHexColor(examBarColor) || DEFAULT_EXAM_BAR_COLOR;
-    const isDefault =
-      baseHex.toUpperCase() === DEFAULT_EXAM_BAR_COLOR.toUpperCase();
-    if (isDefault) {
-      return {
-        bg: '#FEF2F2',
-        border: '#EF4444',
-        text: '#991B1B',
-        activeBg: '#DC2626',
-        activeBorder: '#991B1B',
-        activeText: '#FFFFFF',
-      };
-    }
-    const light = isLightColor(baseHex);
-    const activeBg = adjustHexLightness(baseHex, light ? -0.32 : 0.22);
-    const activeLight = isLightColor(activeBg);
+    const customHex = examColor ? normalizeHexColor(examColor) : null;
+    const outline = customHex || DEFAULT_EXAM_OUTLINE_COLOR;
+    const outlineLight = isLightColor(outline);
     return {
-      bg: baseHex,
-      border: adjustHexLightness(baseHex, light ? -0.25 : 0.25),
-      text: light ? '#111827' : '#FFFFFF',
-      activeBg,
-      activeBorder: adjustHexLightness(activeBg, activeLight ? -0.25 : 0.25),
-      activeText: activeLight ? '#111827' : '#FFFFFF',
+      isCustom: Boolean(customHex),
+      outline,
+      swatchBg: outline,
+      swatchBorder: adjustHexLightness(outline, outlineLight ? -0.25 : 0.25),
+      // Neutral/theme pill fill so `examColor` styles ONLY the pill outline/border
+      pillBg: appTheme.isDark ? appTheme.cardBg : '#FFFFFF',
+      pillText: appTheme.isDark ? appTheme.textPrimary : '#111827',
+      activePillBg: appTheme.isDark ? appTheme.surfaceBg : '#F3F4F6',
+      activePillText: appTheme.isDark ? '#FFFFFF' : '#000000',
     };
-  }, [examBarColor]);
+  }, [examColor, appTheme]);
 
-  // Precompute Monthly View weeks & tasks-by-date (Tasks ONLY — no lectures/tutorials/labs)
+  // Shared Exam Color Picker controls rendered inside both the unified Exams modal & Appearance Exam Color modal
+  const renderExamColorPickerControls = () => (
+    <View style={styles.settingsPaletteContainer}>
+      <View style={styles.settingsPaletteInputRow}>
+        <BaseColorPicker
+          color={
+            normalizeHexColor(examColorInput) ||
+            examBarResolvedColors.outline ||
+            DEFAULT_EXAM_OUTLINE_COLOR
+          }
+          onSelectColor={(pickedHex) =>
+            handleApplyExamBarColor(pickedHex, false)
+          }
+        />
+        <TextInput
+          style={styles.settingsPaletteHexInput}
+          value={examColorInput}
+          onChangeText={handleExamBarColorTextChange}
+          placeholder={DEFAULT_EXAM_OUTLINE_COLOR}
+          placeholderTextColor={appTheme.textMuted}
+          autoCapitalize="characters"
+          autoCorrect={false}
+          maxLength={7}
+        />
+        <TouchableOpacity
+          style={styles.settingsPaletteApplyBtn}
+          onPress={() => handleApplyExamBarColor(examColorInput, true)}
+        >
+          <Text style={styles.settingsPaletteApplyBtnText}>{t.btnApply}</Text>
+        </TouchableOpacity>
+      </View>
+      <Text style={styles.settingsPaletteTapHint}>{t.colorCircleTapHint}</Text>
+
+      {examBarResolvedColors.isCustom && (
+        <TouchableOpacity
+          style={[
+            styles.settingsPaletteResetBtn,
+            { alignSelf: 'flex-start', marginTop: 4 },
+          ]}
+          onPress={handleResetExamBarColor}
+        >
+          <Text style={styles.settingsPaletteResetText}>
+            {t.btnResetToDefault}
+          </Text>
+        </TouchableOpacity>
+      )}
+    </View>
+  );
+
+  // Precompute Monthly View weeks, active non-minimized tasks, and exam events (including Fridays)
   const monthViewData = useMemo(() => {
     const year = currentMonthStart.getFullYear();
     const month = currentMonthStart.getMonth();
@@ -3693,7 +3818,7 @@ export default function App() {
       (CourseTask & { resolvedColor: string; dueHHMM: string })[]
     > = {};
 
-    for (const tsk of activeTasks) {
+    for (const tsk of visibleDrawerTasks) {
       if (hiddenKeys[tsk.relationKey]) continue;
       const d = new Date(tsk.deadlineISO);
       if (Number.isNaN(d.getTime())) continue;
@@ -3716,6 +3841,30 @@ export default function App() {
       tasksByISO[iso].sort((a, b) =>
         a.deadlineISO.localeCompare(b.deadlineISO)
       );
+    }
+
+    const examsByISO: Record<string, (CourseExam & { color: string })[]> = {};
+    if (showExamsOnCalendar) {
+      for (const ex of trackedExams) {
+        if (!ex.dateISO) continue;
+        if (hiddenKeys[`course:${ex.courseId}`]) continue;
+        const matchedHiddenCourseEv = events.find(
+          (e) =>
+            doesCourseIdMatch(e.courseId, ex.courseId) &&
+            hiddenKeys[getEventRelationKey(e)]
+        );
+        if (matchedHiddenCourseEv) continue;
+
+        if (!examsByISO[ex.dateISO]) {
+          examsByISO[ex.dateISO] = [];
+        }
+        examsByISO[ex.dateISO].push(ex);
+      }
+      for (const iso of Object.keys(examsByISO)) {
+        examsByISO[iso].sort(
+          (a, b) => a.startHour - b.startHour || a.endHour - b.endHour
+        );
+      }
     }
 
     const weeks: {
@@ -3756,8 +3905,16 @@ export default function App() {
       }
     }
 
-    return { weeks, tasksByISO };
-  }, [currentMonthStart, activeTasks, hiddenKeys, events, activeColorPalette]);
+    return { weeks, tasksByISO, examsByISO };
+  }, [
+    currentMonthStart,
+    visibleDrawerTasks,
+    trackedExams,
+    showExamsOnCalendar,
+    hiddenKeys,
+    events,
+    activeColorPalette,
+  ]);
 
   const handleToggleCalendarViewMode = () => {
     setCalendarViewMode((prev) => {
@@ -4466,9 +4623,9 @@ export default function App() {
                           width: 20,
                           height: 20,
                           borderRadius: 10,
-                          backgroundColor: examBarResolvedColors.bg,
+                          backgroundColor: examBarResolvedColors.swatchBg,
                           borderWidth: 1.5,
-                          borderColor: examBarResolvedColors.border,
+                          borderColor: examBarResolvedColors.swatchBorder,
                         }}
                       />
                       <Text style={styles.settingsOptionChevron}>›</Text>
@@ -4574,22 +4731,44 @@ export default function App() {
                     />
                   </View>
 
-                  <View style={styles.settingsOptionRow}>
-                    <Text
-                      style={[
-                        styles.settingsOptionText,
-                        styles.settingsToggleLabelText,
-                      ]}
+                  {/* Unified "Exams" Settings Button */}
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    style={styles.settingsOptionRow}
+                    onPress={() => setExamsSettingsModalVisible(true)}
+                  >
+                    <View style={{ flex: 1, marginRight: 10 }}>
+                      <Text style={styles.settingsOptionText}>
+                        {t.examsSettingsBtnLabel}
+                      </Text>
+                      <Text style={styles.settingsPaletteSubText}>
+                        {t.examsSettingsBtnSub(
+                          showExamBar,
+                          showExamsOnCalendar,
+                          examNameMode
+                        )}
+                      </Text>
+                    </View>
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 8,
+                      }}
                     >
-                      {t.hideExamDatesBarLabel}
-                    </Text>
-                    <Switch
-                      value={hideExamDatesBar}
-                      onValueChange={setHideExamDatesBar}
-                      trackColor={{ false: '#374151', true: '#2563EB' }}
-                      thumbColor={hideExamDatesBar ? '#FFFFFF' : '#9CA3AF'}
-                    />
-                  </View>
+                      <View
+                        style={{
+                          width: 16,
+                          height: 16,
+                          borderRadius: 8,
+                          backgroundColor: examBarResolvedColors.pillBg,
+                          borderWidth: 2.5,
+                          borderColor: examBarResolvedColors.outline,
+                        }}
+                      />
+                      <Text style={styles.settingsOptionChevron}>›</Text>
+                    </View>
+                  </TouchableOpacity>
 
                   {Platform.OS === 'android' && (
                     <>
@@ -5221,7 +5400,7 @@ export default function App() {
                     {t.examBarColorModalTitle}
                   </Text>
                   <Text style={styles.settingsHeaderSubtitle}>
-                    {t.examBarColorModalSub(examBarResolvedColors.bg)}
+                    {t.examBarColorModalSub(examBarResolvedColors.outline)}
                   </Text>
                 </View>
                 <TouchableOpacity
@@ -5233,64 +5412,157 @@ export default function App() {
               </View>
 
               <View style={styles.settingsGroupBox}>
-                <View style={styles.settingsPaletteContainer}>
-                  <View style={styles.settingsPaletteInputRow}>
-                    <BaseColorPicker
-                      color={
-                        normalizeHexColor(examBarColorInput) ||
-                        examBarResolvedColors.bg ||
-                        DEFAULT_EXAM_BAR_COLOR
-                      }
-                      onSelectColor={(pickedHex) =>
-                        handleApplyExamBarColor(pickedHex, false)
-                      }
-                    />
-                    <TextInput
-                      style={styles.settingsPaletteHexInput}
-                      value={examBarColorInput}
-                      onChangeText={handleExamBarColorTextChange}
-                      placeholder={DEFAULT_EXAM_BAR_COLOR}
-                      placeholderTextColor={appTheme.textMuted}
-                      autoCapitalize="characters"
-                      autoCorrect={false}
-                      maxLength={7}
-                    />
-                    <TouchableOpacity
-                      style={styles.settingsPaletteApplyBtn}
-                      onPress={() =>
-                        handleApplyExamBarColor(examBarColorInput, true)
-                      }
-                    >
-                      <Text style={styles.settingsPaletteApplyBtnText}>
-                        {t.btnApply}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                  <Text style={styles.settingsPaletteTapHint}>
-                    {t.colorCircleTapHint}
-                  </Text>
-
-                  {examBarResolvedColors.bg.toUpperCase() !==
-                    DEFAULT_EXAM_BAR_COLOR.toUpperCase() && (
-                    <TouchableOpacity
-                      style={[
-                        styles.settingsPaletteResetBtn,
-                        { alignSelf: 'flex-start', marginTop: 4 },
-                      ]}
-                      onPress={handleResetExamBarColor}
-                    >
-                      <Text style={styles.settingsPaletteResetText}>
-                        {t.btnResetToDefault}
-                      </Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
+                {renderExamColorPickerControls()}
               </View>
 
               <TouchableOpacity
                 style={styles.settingsCloseBtn}
                 activeOpacity={0.85}
                 onPress={() => setExamBarColorModalVisible(false)}
+              >
+                <Text style={styles.settingsCloseBtnText}>{t.btnDone}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+
+        {/* SETTINGS SUB-MODAL 3C: UNIFIED "EXAMS" SETTINGS MODAL */}
+        <Modal
+          visible={examsSettingsModalVisible}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setExamsSettingsModalVisible(false)}
+        >
+          <View style={styles.modalBackdrop}>
+            <View style={styles.settingsModalCard}>
+              <View style={styles.settingsHeaderRow}>
+                <View style={{ flex: 1, marginRight: 8 }}>
+                  <Text style={styles.settingsHeaderTitle}>
+                    {t.examsModalTitle}
+                  </Text>
+                  <Text style={styles.settingsHeaderSubtitle}>
+                    {t.examsModalSub}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => setExamsSettingsModalVisible(false)}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Text style={styles.settingsHeaderCloseIcon}>✕</Text>
+                </TouchableOpacity>
+              </View>
+
+              <ScrollView
+                style={{ maxHeight: 420 }}
+                showsVerticalScrollIndicator={false}
+              >
+                <View style={styles.settingsGroupBox}>
+                  {/* 1. Show Exam Bar Toggle */}
+                  <View style={styles.settingsOptionRow}>
+                    <Text
+                      style={[
+                        styles.settingsOptionText,
+                        styles.settingsToggleLabelText,
+                      ]}
+                    >
+                      {t.showExamBarLabel}
+                    </Text>
+                    <Switch
+                      value={showExamBar}
+                      onValueChange={setShowExamBar}
+                      trackColor={{ false: '#374151', true: '#2563EB' }}
+                      thumbColor={showExamBar ? '#FFFFFF' : '#9CA3AF'}
+                    />
+                  </View>
+
+                  {/* 2. Show Exams on Calendar Toggle */}
+                  <View style={styles.settingsOptionRow}>
+                    <Text
+                      style={[
+                        styles.settingsOptionText,
+                        styles.settingsToggleLabelText,
+                      ]}
+                    >
+                      {t.showExamsOnCalendarLabel}
+                    </Text>
+                    <Switch
+                      value={showExamsOnCalendar}
+                      onValueChange={setShowExamsOnCalendar}
+                      trackColor={{ false: '#374151', true: '#2563EB' }}
+                      thumbColor={showExamsOnCalendar ? '#FFFFFF' : '#9CA3AF'}
+                    />
+                  </View>
+
+                  {/* 3. Exam Name Segmented Toggle (Course Number | Course Name) */}
+                  <View
+                    style={[
+                      styles.settingsPaletteContainer,
+                      {
+                        borderBottomWidth: 1,
+                        borderBottomColor: appTheme.settingsRowBorder,
+                      },
+                    ]}
+                  >
+                    <Text style={styles.settingsOptionText}>
+                      {t.examNameLabel}
+                    </Text>
+                    <View style={styles.settingsThemeModeRow}>
+                      {(
+                        [
+                          { id: 'number', label: t.examNameCourseNumber },
+                          { id: 'name', label: t.examNameCourseName },
+                        ] as { id: ExamNameMode; label: string }[]
+                      ).map((opt) => {
+                        const isSelected = examNameMode === opt.id;
+                        return (
+                          <TouchableOpacity
+                            key={opt.id}
+                            activeOpacity={0.8}
+                            style={[
+                              styles.settingsThemeModeBtn,
+                              isSelected && styles.settingsThemeModeBtnActive,
+                            ]}
+                            onPress={() => setExamNameMode(opt.id)}
+                          >
+                            <Text
+                              style={[
+                                styles.settingsThemeModeBtnText,
+                                isSelected &&
+                                  styles.settingsThemeModeBtnTextActive,
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {opt.label}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
+
+                  {/* 4. Exam Color (Outline color for top exam bar & calendar exam cards) */}
+                  <View
+                    style={{
+                      paddingHorizontal: 14,
+                      paddingTop: 12,
+                      paddingBottom: 2,
+                    }}
+                  >
+                    <Text style={styles.settingsOptionText}>
+                      {t.examColorLabel}
+                    </Text>
+                    <Text style={styles.settingsPaletteSubText}>
+                      {t.examBarColorModalSub(examBarResolvedColors.outline)}
+                    </Text>
+                  </View>
+                  {renderExamColorPickerControls()}
+                </View>
+              </ScrollView>
+
+              <TouchableOpacity
+                style={styles.settingsCloseBtn}
+                activeOpacity={0.85}
+                onPress={() => setExamsSettingsModalVisible(false)}
               >
                 <Text style={styles.settingsCloseBtnText}>{t.btnDone}</Text>
               </TouchableOpacity>
@@ -5448,8 +5720,8 @@ export default function App() {
             </TouchableOpacity>
           </View>
 
-          {/* Tracked Course Exams Strip (Future & Today exams only; hidden when hideExamDatesBar is ON) */}
-          {!hideExamDatesBar && upcomingTrackedExams.length > 0 && (
+          {/* Tracked Course Exams Strip (Future & Today exams only; neutral pill fill + examColor outline ONLY) */}
+          {showExamBar && upcomingTrackedExams.length > 0 && (
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -5459,6 +5731,10 @@ export default function App() {
                 const isThisWeek =
                   calendarViewMode === 'week' &&
                   currentWeekExamEvents.some((e) => e.id === ex.id);
+                const examDisplayLabel =
+                  examNameMode === 'name'
+                    ? ex.courseName || ex.courseId
+                    : ex.courseId || ex.courseName;
                 return (
                   <TouchableOpacity
                     key={ex.id}
@@ -5467,11 +5743,10 @@ export default function App() {
                       styles.examJumpChip,
                       {
                         backgroundColor: isThisWeek
-                          ? examBarResolvedColors.activeBg
-                          : examBarResolvedColors.bg,
-                        borderColor: isThisWeek
-                          ? examBarResolvedColors.activeBorder
-                          : examBarResolvedColors.border,
+                          ? examBarResolvedColors.activePillBg
+                          : examBarResolvedColors.pillBg,
+                        borderWidth: isThisWeek ? 2.5 : 2,
+                        borderColor: examBarResolvedColors.outline,
                       },
                     ]}
                   >
@@ -5480,12 +5755,12 @@ export default function App() {
                         styles.examJumpChipText,
                         {
                           color: isThisWeek
-                            ? examBarResolvedColors.activeText
-                            : examBarResolvedColors.text,
+                            ? examBarResolvedColors.activePillText
+                            : examBarResolvedColors.pillText,
                         },
                       ]}
                     >
-                      📝 {ex.courseId} {ex.moedLabel}: {ex.displayDate}
+                      📝 {examDisplayLabel} {ex.moedLabel}: {ex.displayDate}
                     </Text>
                   </TouchableOpacity>
                 );
@@ -5724,6 +5999,7 @@ export default function App() {
                                 isHighlighted={isHighlighted}
                                 isDimmed={isDimmed}
                                 isExam={isExam}
+                                examOutlineColor={examBarResolvedColors.outline}
                                 isTask={isTask}
                                 isDarkTheme={appTheme.isDark}
                                 onPress={() => {
@@ -5813,6 +6089,8 @@ export default function App() {
                           {RTL_MONTH_DAY_INDICES.map((colDayIdx) => {
                             const cell = wk.days[colDayIdx];
                             const isToday = cell.dateISO === todayISO;
+                            const dayExams =
+                              monthViewData.examsByISO[cell.dateISO] || [];
                             const dayTasks =
                               monthViewData.tasksByISO[cell.dateISO] || [];
 
@@ -5847,6 +6125,103 @@ export default function App() {
                                 </View>
 
                                 <View style={styles.monthTasksList}>
+                                  {dayExams.map((ex) => {
+                                    const isNotebook =
+                                      calendarSkin === 'notebook';
+                                    const isComics = calendarSkin === 'comics';
+                                    const isCork =
+                                      calendarSkin === 'corkboard';
+                                    const lightColor = isLightColor(ex.color);
+                                    const examTextCol = isNotebook
+                                      ? '#14141F'
+                                      : lightColor
+                                      ? '#111827'
+                                      : '#FFFFFF';
+                                    const examDayIdx = cell.date.getDay();
+
+                                    return (
+                                      <TouchableOpacity
+                                        key={ex.id}
+                                        activeOpacity={0.82}
+                                        onPress={() =>
+                                          setSelectedEvent({
+                                            id: ex.id,
+                                            courseId: ex.courseId,
+                                            title: `📝 EXAM: ${ex.courseName}`,
+                                            type: 'Exam',
+                                            lecturer: ex.moedLabel,
+                                            location: ex.displayDate,
+                                            day: Math.min(
+                                              4,
+                                              Math.max(0, examDayIdx)
+                                            ) as DayOfWeek,
+                                            startHour: ex.startHour,
+                                            endHour: ex.endHour,
+                                            color: ex.color,
+                                            examDateISO: ex.dateISO,
+                                          })
+                                        }
+                                        style={[
+                                          styles.monthTaskPill,
+                                          {
+                                            backgroundColor: isNotebook
+                                              ? `${ex.color}6B`
+                                              : ex.color,
+                                            borderRadius: isCork
+                                              ? 2
+                                              : isComics
+                                              ? 3
+                                              : 5,
+                                            borderWidth: 2.5,
+                                            borderTopWidth: 2.5,
+                                            borderBottomWidth: 2.5,
+                                            borderLeftWidth: 2.5,
+                                            borderRightWidth: 2.5,
+                                            borderColor:
+                                              examBarResolvedColors.outline,
+                                            borderTopColor:
+                                              examBarResolvedColors.outline,
+                                            borderBottomColor:
+                                              examBarResolvedColors.outline,
+                                            borderLeftColor:
+                                              examBarResolvedColors.outline,
+                                            borderRightColor:
+                                              examBarResolvedColors.outline,
+                                          },
+                                        ]}
+                                      >
+                                        <Text
+                                          style={[
+                                            styles.monthTaskPillText,
+                                            {
+                                              color: examTextCol,
+                                              fontWeight: '800',
+                                            },
+                                          ]}
+                                          numberOfLines={2}
+                                        >
+                                          📝{' '}
+                                          {examNameMode === 'name'
+                                            ? ex.courseName || ex.courseId
+                                            : ex.courseId || ex.courseName}
+                                        </Text>
+                                        <Text
+                                          style={[
+                                            styles.monthTaskPillText,
+                                            {
+                                              color: examTextCol,
+                                              fontSize: 8.5,
+                                              opacity: 0.92,
+                                            },
+                                          ]}
+                                          numberOfLines={1}
+                                        >
+                                          {ex.moedLabel}
+                                        </Text>
+                                      </TouchableOpacity>
+                                    );
+                                  })}
+
                                   {dayTasks.map((tsk) => {
                                     const isNotebook =
                                       calendarSkin === 'notebook';
@@ -6157,7 +6532,8 @@ export default function App() {
                               .map((tp) => t.formatEventTypeLabel(tp))
                               .join(' • ')} (${item.sessionCount})`}
                       </Text>
-                      {courseExams.length > 0 && (
+                      {(showExamBar || showExamsOnCalendar) &&
+                        courseExams.length > 0 && (
                         <Text style={styles.myCourseExamsText} numberOfLines={1}>
                           📝{' '}
                           {courseExams
@@ -6461,7 +6837,18 @@ export default function App() {
           <View style={styles.modalBackdrop}>
             {selectedEvent && (
               <View style={styles.inspectorCard}>
-                <Text style={styles.inspectorTitle}>{selectedEvent.title}</Text>
+                <Text style={styles.inspectorTitle}>
+                  {selectedEvent.type === 'Exam' && selectedEvent.courseId
+                    ? (() => {
+                        const matchedCat = catalog.find((c) =>
+                          doesCourseIdMatch(c.courseId, selectedEvent.courseId)
+                        );
+                        return matchedCat
+                          ? `📝 EXAM: ${matchedCat.name}`
+                          : selectedEvent.title;
+                      })()
+                    : selectedEvent.title}
+                </Text>
                 {selectedEvent.courseId && (
                   <Text style={styles.inspectorMeta}>
                     {t.inspectorCourseId(selectedEvent.courseId)}
@@ -6473,7 +6860,17 @@ export default function App() {
                   </Text>
                 )}
                 <Text style={styles.inspectorMeta}>
-                  {t.formatEventTypeLabel(selectedEvent.type)} • {t.daysFull[selectedEvent.day] || DAYS[selectedEvent.day]}{' '}
+                  {t.formatEventTypeLabel(selectedEvent.type)} •{' '}
+                  {(() => {
+                    const realDayIdx = selectedEvent.examDateISO
+                      ? parseISODateLocal(selectedEvent.examDateISO).getDay()
+                      : selectedEvent.day;
+                    return (
+                      t.daysFull[realDayIdx] ||
+                      DAYS[selectedEvent.day] ||
+                      ''
+                    );
+                  })()}{' '}
                   {formatHour(selectedEvent.startHour)} -{' '}
                   {formatHour(selectedEvent.endHour)}
                 </Text>
