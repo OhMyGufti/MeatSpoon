@@ -614,9 +614,118 @@ interface RawMoodleTaskCandidate {
   uid: string;
   title: string;
   courseHint: string;
+  startDate?: Date;
   deadlineDate: Date;
+  isOpenMarker?: boolean;
   description?: string;
   url?: string;
+}
+
+/**
+ * Determines whether a raw Moodle event summary represents an assignment/quiz "opens" event
+ * rather than a deadline ("is due" / "closes"), and extracts the normalized base title.
+ */
+function classifyMoodleEventSummary(
+  rawSummary: string,
+  ajaxEventType?: string
+): { cleanTitle: string; kind: 'open' | 'due' | 'neutral' } {
+  const s = (rawSummary || '').trim();
+  const evType = (ajaxEventType || '').trim().toLowerCase();
+
+  const openPatterns = [
+    /\s+opens$/i,
+    /\s+is\s+open$/i,
+    /\s+available\s+from$/i,
+    /^opens[:\s]+/i,
+    /\s+נפתח(?:ת)?$/,
+    /\s+זמין(?:ה)?(?:\s+החל\s+מ.*)?$/,
+    /^פתיחת\s+/,
+  ];
+
+  const duePatterns = [
+    /\s+is\s+due$/i,
+    /\s+closes$/i,
+    /\s+due$/i,
+    /^יש\s+להגיש\s+את\s+/,
+    /^מועד\s+הגשה(?:\s+ל)?[-:\s]+/,
+    /^תאריך\s+הגשה(?:\s+סופי)?(?:\s+ל)?[-:\s]+/,
+    /\s+נסגר(?:ת)?$/,
+  ];
+
+  if (evType === 'open' || openPatterns.some((re) => re.test(s))) {
+    let cleaned = s;
+    for (const re of openPatterns) {
+      cleaned = cleaned.replace(re, '');
+    }
+    return { cleanTitle: cleanMoodleTaskTitle(cleaned) || s, kind: 'open' };
+  }
+
+  if (
+    evType === 'due' ||
+    evType === 'close' ||
+    duePatterns.some((re) => re.test(s))
+  ) {
+    let cleaned = s;
+    for (const re of duePatterns) {
+      cleaned = cleaned.replace(re, '');
+    }
+    return { cleanTitle: cleanMoodleTaskTitle(cleaned) || s, kind: 'due' };
+  }
+
+  return { cleanTitle: cleanMoodleTaskTitle(s), kind: 'neutral' };
+}
+
+/**
+ * Pairs any Moodle "opens" event markers with their corresponding "due/closes" task
+ * so the resulting task carries `startDate` = open time and `deadlineDate` = due time.
+ */
+function pairOpenAndDueMoodleCandidates(
+  rawCandidates: RawMoodleTaskCandidate[]
+): RawMoodleTaskCandidate[] {
+  const openMarkers: RawMoodleTaskCandidate[] = [];
+  const mainTasks: RawMoodleTaskCandidate[] = [];
+
+  for (const c of rawCandidates) {
+    if (c.isOpenMarker) {
+      openMarkers.push(c);
+    } else {
+      mainTasks.push({ ...c });
+    }
+  }
+
+  const consumedOpenIndices = new Set<number>();
+
+  for (const task of mainTasks) {
+    const normTitle = task.title.trim().toLowerCase();
+    const courseNums = (task.courseHint.match(/\b\d{6,8}\b/g) || []).join(',');
+
+    let bestIdx = -1;
+    for (let i = 0; i < openMarkers.length; i++) {
+      if (consumedOpenIndices.has(i)) continue;
+      const om = openMarkers[i];
+      if (om.title.trim().toLowerCase() !== normTitle) continue;
+      const omNums = (om.courseHint.match(/\b\d{6,8}\b/g) || []).join(',');
+      if (courseNums && omNums && courseNums !== omNums) continue;
+
+      const openTime = (om.startDate || om.deadlineDate).getTime();
+      const dueTime = task.deadlineDate.getTime();
+      if (openTime <= dueTime) {
+        bestIdx = i;
+        break;
+      }
+    }
+
+    if (bestIdx !== -1) {
+      consumedOpenIndices.add(bestIdx);
+      const om = openMarkers[bestIdx];
+      const openDate = om.startDate || om.deadlineDate;
+      if (!task.startDate || openDate.getTime() < task.startDate.getTime()) {
+        task.startDate = openDate;
+      }
+    }
+  }
+
+  return mainTasks;
 }
 
 /**
@@ -651,7 +760,8 @@ export function parseMoodleSyncPayload(
   if (typeof data.icsText === 'string' && data.icsText.includes('BEGIN:VEVENT')) {
     const icsCandidates = parseIcsEvents(data.icsText);
     for (const c of icsCandidates) {
-      const dedupeKey = `${c.title.toLowerCase()}__${Math.floor(
+      const markerTag = c.isOpenMarker ? 'open' : 'due';
+      const dedupeKey = `${markerTag}__${c.title.toLowerCase()}__${Math.floor(
         c.deadlineDate.getTime() / 60000
       )}`;
       if (!seenKeys.has(dedupeKey)) {
@@ -671,6 +781,12 @@ export function parseMoodleSyncPayload(
       const deadlineDate = new Date(timeSec * 1000);
       if (isNaN(deadlineDate.getTime())) continue;
 
+      const classified = classifyMoodleEventSummary(
+        rawTitle,
+        String(ev?.eventtype || '')
+      );
+      const isOpenMarker = classified.kind === 'open';
+
       const courseFullName = String(
         ev?.course?.fullname || ev?.course?.shortname || ev?.course?.idnumber || ''
       ).trim();
@@ -681,16 +797,19 @@ export function parseMoodleSyncPayload(
         .trim();
       const eventUrl = String(ev?.url || ev?.action?.url || '').trim();
 
-      const dedupeKey = `${rawTitle.toLowerCase()}__${Math.floor(
+      const markerTag = isOpenMarker ? 'open' : 'due';
+      const dedupeKey = `${markerTag}__${classified.cleanTitle.toLowerCase()}__${Math.floor(
         deadlineDate.getTime() / 60000
       )}`;
       if (!seenKeys.has(dedupeKey)) {
         seenKeys.add(dedupeKey);
         candidates.push({
           uid: String(ev?.id || `ajax-${timeSec}`),
-          title: cleanMoodleTaskTitle(rawTitle),
+          title: classified.cleanTitle,
           courseHint: `${courseFullName} ${rawTitle}`,
+          startDate: isOpenMarker ? deadlineDate : undefined,
           deadlineDate,
+          isOpenMarker,
           description: rawDesc || (courseFullName ? `Course: ${courseFullName}` : undefined),
           url: eventUrl || undefined,
         });
@@ -698,9 +817,11 @@ export function parseMoodleSyncPayload(
     }
   }
 
+  const pairedCandidates = pairOpenAndDueMoodleCandidates(candidates);
+
   // Map candidates to CourseTask items linked to existing courses (or a Moodle course group)
   const usedIds = new Set<string>();
-  return candidates.map((cand, idx) => {
+  return pairedCandidates.map((cand, idx) => {
     const matched = matchCourseForMoodleTask(cand.courseHint, events, catalog);
     const cleanUid = String(cand.uid || `${cand.title}-${cand.deadlineDate.getTime()}`).trim();
     let stableId = `moodle-task-${cleanUid}`;
@@ -715,6 +836,7 @@ export function parseMoodleSyncPayload(
       courseTitle: matched.courseTitle,
       groupTitle: matched.courseTitle,
       title: cand.title,
+      startISO: cand.startDate ? cand.startDate.toISOString() : undefined,
       deadlineISO: cand.deadlineDate.toISOString(),
       description: cand.description,
       url: cand.url,
@@ -761,15 +883,41 @@ function parseIcsEvents(icsText: string): RawMoodleTaskCandidate[] {
     }
 
     if (!summary) continue;
-    const rawDateStr = dtStart || dtEnd;
-    const deadlineDate = parseIcsDate(rawDateStr);
+    const parsedStart = dtStart ? parseIcsDate(dtStart) : null;
+    const parsedEnd = dtEnd ? parseIcsDate(dtEnd) : null;
+    const isDateOnlyRange =
+      /^\d{8}$/.test(dtStart.trim()) && /^\d{8}$/.test(dtEnd.trim());
+
+    let startDate: Date | undefined = undefined;
+    let deadlineDate: Date | null = null;
+
+    if (
+      parsedStart &&
+      parsedEnd &&
+      parsedEnd.getTime() > parsedStart.getTime() + 60 * 1000 &&
+      !(
+        isDateOnlyRange &&
+        parsedEnd.getTime() - parsedStart.getTime() <= 24 * 3600 * 1000
+      )
+    ) {
+      // Multi-hour or multi-day VEVENT window: DTSTART is open/start time, DTEND is due/close time
+      startDate = parsedStart;
+      deadlineDate = parsedEnd;
+    } else {
+      deadlineDate = parsedStart || parsedEnd;
+    }
     if (!deadlineDate) continue;
+
+    const classified = classifyMoodleEventSummary(summary);
+    const isOpenMarker = classified.kind === 'open' && !startDate;
 
     results.push({
       uid: uid || `${summary}-${deadlineDate.getTime()}`,
-      title: cleanMoodleTaskTitle(summary),
+      title: classified.cleanTitle,
       courseHint: `${categories} ${summary} ${description}`,
+      startDate: isOpenMarker ? deadlineDate : startDate,
       deadlineDate,
+      isOpenMarker,
       description: description || (categories ? `Course: ${categories}` : undefined),
       url: url || undefined,
     });
@@ -990,6 +1138,45 @@ export function isTaskDismissed(
 }
 
 /**
+ * Determines whether a task should currently be treated as minimized (`-`):
+ * 1. If manually minimized by the user (`minimizedTaskIds` contains `task.id`), returns `true`.
+ * 2. If `task.startISO` is in the future (`startDate > nowMs`), automatically returns `true`
+ *    UNLESS the user manually expanded/overrode it (`expandedFutureTaskIds` contains `task.id`).
+ * 3. Once `nowMs >= startDate`, automatically reveals (`false`) unless manually minimized.
+ */
+export function isTaskEffectivelyMinimized(
+  task: Pick<CourseTask, 'id' | 'startISO'>,
+  nowMs: number,
+  minimizedTaskIds: Record<string, boolean> | Set<string>,
+  expandedFutureTaskIds?: Record<string, boolean> | Set<string>
+): boolean {
+  const isInCollection = (
+    col: Record<string, boolean> | Set<string> | undefined,
+    id: string
+  ): boolean => {
+    if (!col) return false;
+    if (col instanceof Set) return col.has(id);
+    return Boolean(col[id]);
+  };
+
+  if (isInCollection(minimizedTaskIds, task.id)) {
+    return true;
+  }
+
+  if (task.startISO) {
+    const startMs = new Date(task.startISO).getTime();
+    if (!Number.isNaN(startMs) && startMs > nowMs) {
+      if (isInCollection(expandedFutureTaskIds, task.id)) {
+        return false;
+      }
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
  * Reconciles incoming Moodle tasks with existing tasks and `dismissedTaskIds`:
  * - Keeps completed tasks (whose IDs are in `dismissedTaskIds`) inside the tasks list
  *   so they can be displayed as DONE and toggled back to UNDONE in the "My Tasks" modal.
@@ -1113,6 +1300,19 @@ export function mergeMoodleTasks(
         id: normId || incoming.id,
       });
       newlyAddedCount += 1;
+    } else if (incoming.startISO) {
+      // Enrich existing matched task with newly discovered startISO if missing or updated
+      const existingIdx = merged.findIndex(
+        (m) =>
+          normalizeMoodleTaskId(m.id) === normId ||
+          buildMoodleTaskSignature(m) === sig
+      );
+      if (existingIdx !== -1 && merged[existingIdx].startISO !== incoming.startISO) {
+        merged[existingIdx] = {
+          ...merged[existingIdx],
+          startISO: incoming.startISO,
+        };
+      }
     }
   }
 

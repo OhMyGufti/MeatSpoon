@@ -22,6 +22,7 @@ export interface CourseTask {
   courseTitle?: string;
   groupTitle?: string;
   title: string;             // e.g., "HW 3 - Dry & Wet"
+  startISO?: string;         // Optional ISO timestamp when task opens / starts
   deadlineISO: string;       // ISO timestamp for deadline
   deadlineDisplay?: string;  // e.g., "20/11/2026 23:59"
   deadlineTimestamp?: number; // Epoch ms for dynamic countdown
@@ -96,6 +97,9 @@ export interface LocalBackupPayload {
   myCoursesPinned?: boolean;
   dismissedTaskIds?: string[];
   minimizedTaskIds?: string[];
+  expandedFutureTaskIds?: string[];
+  hideExamDatesBar?: boolean;
+  examBarColor?: string;
   customPaletteEnabled?: boolean;
   customPaletteBaseHex?: string;
   customPaletteMode?: PaletteMode;

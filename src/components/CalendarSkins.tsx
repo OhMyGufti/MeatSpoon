@@ -803,8 +803,16 @@ export const SkinnedEventCard: React.FC<SkinnedEventCardProps> = ({
       }
     : isExam
     ? {
-        borderWidth: 2,
-        borderColor: '#FDE047',
+        borderWidth: 3,
+        borderTopWidth: 3,
+        borderBottomWidth: 3,
+        borderLeftWidth: 3,
+        borderRightWidth: 3,
+        borderColor: '#DC2626',
+        borderTopColor: '#DC2626',
+        borderBottomColor: '#DC2626',
+        borderLeftColor: '#DC2626',
+        borderRightColor: '#DC2626',
       }
     : isTask
     ? {

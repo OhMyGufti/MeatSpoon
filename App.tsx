@@ -50,6 +50,7 @@ import {
 } from './src/services/cheesefork';
 import {
   isTaskDismissed,
+  isTaskEffectivelyMinimized,
   mergeMoodleTasks,
   normalizeMoodleTaskId,
   reconcileMoodleTasksWithDismissed,
@@ -85,6 +86,7 @@ import {
   ResolvedAppTheme,
   THEME_MODE_OPTIONS,
   ThemeMode,
+  adjustHexLightness,
   generateCustomPaletteFromHex,
   getBaseColorSwatchIndex,
   getPaletteStepLabels,
@@ -134,6 +136,9 @@ const FREE_TIME_DURATION_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu'];
 // Feature 1: RTL Schedule Layout (Sunday = 0 on the far right, Thursday = 4 on the far left)
 const RTL_DAY_INDICES: DayOfWeek[] = [4, 3, 2, 1, 0];
+// Full 7-day RTL order for Monthly View (Saturday = 6 on far left ... Sunday = 0 on far right)
+const RTL_MONTH_DAY_INDICES = [6, 5, 4, 3, 2, 1, 0] as const;
+const DEFAULT_EXAM_BAR_COLOR = '#FEF2F2';
 
 const START_HOUR = 8;
 const END_HOUR = 20;
@@ -411,10 +416,17 @@ export default function App() {
     return () => clearInterval(interval);
   }, []);
 
-  // Date-Aware Calendar State: Sunday of the currently viewed real-world week
+  // Date-Aware Calendar State: Sunday of the currently viewed real-world week + Monthly View toggle
   const [currentWeekSunday, setCurrentWeekSunday] = useState<Date>(() =>
     getStartOfWeekSunday(new Date())
   );
+  const [calendarViewMode, setCalendarViewMode] = useState<'week' | 'month'>(
+    'week'
+  );
+  const [currentMonthStart, setCurrentMonthStart] = useState<Date>(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
 
   // Vertical Pinch-to-Zoom State (`pixelsPerHour`)
   const [pixelsPerHour, setPixelsPerHour] = useState<number>(DEFAULT_PIXELS_PER_HOUR);
@@ -552,6 +564,8 @@ export default function App() {
     useState(false);
   const [calendarSkinModalVisible, setCalendarSkinModalVisible] =
     useState(false);
+  const [examBarColorModalVisible, setExamBarColorModalVisible] =
+    useState(false);
   const [legacyBackupModalVisible, setLegacyBackupModalVisible] =
     useState(false);
   const [groupFilterModalVisible, setGroupFilterModalVisible] = useState(false);
@@ -581,6 +595,16 @@ export default function App() {
   const [minimizedTaskIds, setMinimizedTaskIds] = useState<
     Record<string, boolean>
   >({});
+  const [expandedFutureTaskIds, setExpandedFutureTaskIds] = useState<
+    Record<string, boolean>
+  >({});
+  const [hideExamDatesBar, setHideExamDatesBar] = useState<boolean>(false);
+  const [examBarColor, setExamBarColor] = useState<string>(
+    DEFAULT_EXAM_BAR_COLOR
+  );
+  const [examBarColorInput, setExamBarColorInput] = useState<string>(
+    DEFAULT_EXAM_BAR_COLOR
+  );
   const [clockPickerTarget, setClockPickerTarget] = useState<
     'start' | 'end' | null
   >(null);
@@ -688,6 +712,9 @@ export default function App() {
   );
   useMenuBackHandler(calendarSkinModalVisible, () =>
     setCalendarSkinModalVisible(false)
+  );
+  useMenuBackHandler(examBarColorModalVisible, () =>
+    setExamBarColorModalVisible(false)
   );
   useMenuBackHandler(moodleOptionsModalVisible, () =>
     setMoodleOptionsModalVisible(false)
@@ -1195,6 +1222,7 @@ export default function App() {
     return toFullDayMonthYear(d);
   });
   const [taskTimeStr, setTaskTimeStr] = useState('23:59');
+  const [taskStartDateStr, setTaskStartDateStr] = useState('');
   const [taskDescription, setTaskDescription] = useState('');
   const [taskUrl, setTaskUrl] = useState('');
 
@@ -1288,6 +1316,25 @@ export default function App() {
             }
             setMinimizedTaskIds(loadedMinimized);
           }
+          if (Array.isArray(parsed.expandedFutureTaskIds)) {
+            const loadedExpandedFuture: Record<string, boolean> = {};
+            for (const id of parsed.expandedFutureTaskIds) {
+              if (typeof id === 'string' && id.trim()) {
+                loadedExpandedFuture[id] = true;
+              }
+            }
+            setExpandedFutureTaskIds(loadedExpandedFuture);
+          }
+          if (typeof parsed.hideExamDatesBar === 'boolean') {
+            setHideExamDatesBar(parsed.hideExamDatesBar);
+          }
+          if (typeof parsed.examBarColor === 'string') {
+            const normExamBar = normalizeHexColor(parsed.examBarColor);
+            if (normExamBar) {
+              setExamBarColor(normExamBar);
+              setExamBarColorInput(normExamBar);
+            }
+          }
           const loadedMode: PaletteMode = isValidPaletteMode(
             parsed.customPaletteMode
           )
@@ -1374,6 +1421,11 @@ export default function App() {
     minimizedTaskIds: Object.keys(minimizedTaskIds).filter(
       (id) => minimizedTaskIds[id]
     ),
+    expandedFutureTaskIds: Object.keys(expandedFutureTaskIds).filter(
+      (id) => expandedFutureTaskIds[id]
+    ),
+    hideExamDatesBar,
+    examBarColor,
     desiredCourseIds,
     lockedEvents,
     hiddenKeys,
@@ -1423,6 +1475,9 @@ export default function App() {
     tasks,
     dismissedTaskIds,
     minimizedTaskIds,
+    expandedFutureTaskIds,
+    hideExamDatesBar,
+    examBarColor,
     desiredCourseIds,
     lockedEvents,
     hiddenKeys,
@@ -1614,11 +1669,17 @@ export default function App() {
         useNativeDriver: true,
       }),
     ]).start(() => {
-      setCurrentWeekSunday((prev) => {
-        const next = new Date(prev);
-        next.setDate(prev.getDate() + deltaWeeks * 7);
-        return next;
-      });
+      if (calendarViewMode === 'month') {
+        setCurrentMonthStart((prev) =>
+          new Date(prev.getFullYear(), prev.getMonth() + deltaWeeks, 1)
+        );
+      } else {
+        setCurrentWeekSunday((prev) => {
+          const next = new Date(prev);
+          next.setDate(prev.getDate() + deltaWeeks * 7);
+          return next;
+        });
+      }
 
       weekSlideAnim.setValue(slideInStartX);
       Animated.parallel([
@@ -1641,7 +1702,11 @@ export default function App() {
   // Jump calendar to the week containing a specific "YYYY-MM-DD" date
   const jumpToDateISO = (dateISO: string) => {
     const targetDate = parseISODateLocal(dateISO);
+    setCalendarViewMode('week');
     setCurrentWeekSunday(getStartOfWeekSunday(targetDate));
+    setCurrentMonthStart(
+      new Date(targetDate.getFullYear(), targetDate.getMonth(), 1)
+    );
   };
 
   // Collect all tracked/followed course IDs from user's schedule state (`events`, `desiredCourseIds`, and `tasks`)
@@ -1691,7 +1756,10 @@ export default function App() {
       const courseEvent = events.find((e) =>
         doesCourseIdMatch(e.courseId, catalogCourse.courseId)
       );
-      const color = courseEvent ? courseEvent.color : '#DC2626';
+      const color = courseEvent
+        ? courseEvent.color
+        : activeColorPalette[seenCourseIds.size % activeColorPalette.length] ||
+          '#3B82F6';
 
       for (const ex of catalogCourse.exams) {
         examList.push({
@@ -1701,7 +1769,13 @@ export default function App() {
       }
     }
     return examList.sort((a, b) => a.dateISO.localeCompare(b.dateISO));
-  }, [trackedCourseIds, catalog, events]);
+  }, [trackedCourseIds, catalog, events, activeColorPalette]);
+
+  // Filter out past exams strictly before today (`dateISO < todayISO`) for the top exam dates strip
+  const upcomingTrackedExams = useMemo(
+    () => trackedExams.filter((ex) => ex.dateISO >= todayISO),
+    [trackedExams, todayISO]
+  );
 
   // Convert tracked exams that fall within the currently viewed week into ScheduleEvent blocks
   const currentWeekExamEvents = useMemo(() => {
@@ -1727,7 +1801,7 @@ export default function App() {
           day: matchedDayIdx as DayOfWeek,
           startHour: ex.startHour,
           endHour: ex.endHour,
-          color: '#B91C1C',
+          color: ex.color,
           examDateISO: ex.dateISO,
         });
       } else if (ex.dateISO === fridayISO) {
@@ -1742,7 +1816,7 @@ export default function App() {
           day: 4,
           startHour: ex.startHour,
           endHour: ex.endHour,
-          color: '#B91C1C',
+          color: ex.color,
           examDateISO: ex.dateISO,
         });
       }
@@ -1857,11 +1931,20 @@ export default function App() {
     [tasks, dismissedTaskIds]
   );
 
-  // Active tasks visible in the bottom "My Courses / Tasks" drawer (excludes tasks minimized via "-" in My Tasks)
-  const visibleDrawerTasks = useMemo(
-    () => activeTasks.filter((tsk) => !minimizedTaskIds[tsk.id]),
-    [activeTasks, minimizedTaskIds]
-  );
+  // Active tasks visible in the bottom "My Courses / Tasks" drawer, Floating My Tasks badge, and Spoon menu
+  // (strictly excludes completed, dismissed, manually minimized "-", and unstarted future-start tasks)
+  const visibleDrawerTasks = useMemo(() => {
+    const nowMs = nowDate.getTime();
+    return activeTasks.filter(
+      (tsk) =>
+        !isTaskEffectivelyMinimized(
+          tsk,
+          nowMs,
+          minimizedTaskIds,
+          expandedFutureTaskIds
+        )
+    );
+  }, [activeTasks, nowDate, minimizedTaskIds, expandedFutureTaskIds]);
 
   // Compute active tasks falling within the currently viewed week (pinned at top of day column & on grid)
   const { currentWeekTasksByDay, currentWeekTaskEvents } = useMemo(() => {
@@ -2048,6 +2131,40 @@ export default function App() {
       return;
     }
 
+    // Optional Start Date (DD/MM/YYYY or YYYY-MM-DD)
+    let startISO: string | undefined = undefined;
+    if (taskStartDateStr.trim()) {
+      const sDmy = taskStartDateStr
+        .trim()
+        .match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
+      const sYmd = taskStartDateStr
+        .trim()
+        .match(/^(\d{4})[./-](\d{1,2})[./-](\d{1,2})$/);
+      let sY = 0;
+      let sM = 0;
+      let sD = 0;
+      if (sDmy) {
+        sD = parseInt(sDmy[1], 10);
+        sM = parseInt(sDmy[2], 10);
+        sY = parseInt(sDmy[3], 10);
+        if (sY < 100) sY += 2000;
+      } else if (sYmd) {
+        sY = parseInt(sYmd[1], 10);
+        sM = parseInt(sYmd[2], 10);
+        sD = parseInt(sYmd[3], 10);
+      } else {
+        Alert.alert(
+          'Invalid Start Date',
+          'Please enter the start date as DD/MM/YYYY (or leave empty).'
+        );
+        return;
+      }
+      const parsedStartDate = new Date(sY, sM - 1, sD, 0, 0, 0, 0);
+      if (!isNaN(parsedStartDate.getTime())) {
+        startISO = parsedStartDate.toISOString();
+      }
+    }
+
     const newTask: CourseTask = {
       id: `task-${Date.now()}`,
       relationKey: targetGroup.relationKey,
@@ -2055,6 +2172,7 @@ export default function App() {
       courseTitle: targetGroup.title,
       groupTitle: targetGroup.title,
       title: trimmedTitle,
+      startISO,
       deadlineISO: deadlineDate.toISOString(),
       description: taskDescription.trim() || undefined,
       url: taskUrl.trim() || undefined,
@@ -2068,6 +2186,7 @@ export default function App() {
       )
     );
     setTaskTitle('');
+    setTaskStartDateStr('');
     setTaskDescription('');
     setTaskUrl('');
     setTaskModalVisible(false);
@@ -2467,6 +2586,31 @@ export default function App() {
     for (const id of nextMinimizedTaskIdsList) {
       nextMinimizedTaskIdsMap[id] = true;
     }
+    const nextExpandedFutureTaskIdsList = Array.isArray(
+      parsed.expandedFutureTaskIds
+    )
+      ? Array.from(
+          new Set(
+            parsed.expandedFutureTaskIds.filter(
+              (id): id is string => typeof id === 'string' && Boolean(id.trim())
+            )
+          )
+        )
+      : Object.keys(expandedFutureTaskIds).filter(
+          (id) => expandedFutureTaskIds[id]
+        );
+    const nextExpandedFutureTaskIdsMap: Record<string, boolean> = {};
+    for (const id of nextExpandedFutureTaskIdsList) {
+      nextExpandedFutureTaskIdsMap[id] = true;
+    }
+    const nextHideExamDatesBar =
+      typeof parsed.hideExamDatesBar === 'boolean'
+        ? parsed.hideExamDatesBar
+        : hideExamDatesBar;
+    const nextExamBarColor =
+      typeof parsed.examBarColor === 'string'
+        ? normalizeHexColor(parsed.examBarColor) || examBarColor
+        : examBarColor;
     const filteredIncomingTasks = incomingTasks;
 
     const nextPrimaryColor =
@@ -2573,6 +2717,10 @@ export default function App() {
     setTasks(filteredIncomingTasks);
     setDismissedTaskIds(nextDismissedTaskIds);
     setMinimizedTaskIds(nextMinimizedTaskIdsMap);
+    setExpandedFutureTaskIds(nextExpandedFutureTaskIdsMap);
+    setHideExamDatesBar(nextHideExamDatesBar);
+    setExamBarColor(nextExamBarColor);
+    setExamBarColorInput(nextExamBarColor);
     setDesiredCourseIds(incomingDesired);
     setLockedEvents(incomingLocked);
     setHiddenKeys(nextHiddenKeys);
@@ -2615,6 +2763,9 @@ export default function App() {
       tasks: filteredIncomingTasks,
       dismissedTaskIds: nextDismissedTaskIds,
       minimizedTaskIds: nextMinimizedTaskIdsList,
+      expandedFutureTaskIds: nextExpandedFutureTaskIdsList,
+      hideExamDatesBar: nextHideExamDatesBar,
+      examBarColor: nextExamBarColor,
       desiredCourseIds: incomingDesired,
       lockedEvents: incomingLocked,
       hiddenKeys: nextHiddenKeys,
@@ -2754,6 +2905,9 @@ export default function App() {
     tasks,
     dismissedTaskIds,
     minimizedTaskIds,
+    expandedFutureTaskIds,
+    hideExamDatesBar,
+    examBarColor,
     desiredCourseIds,
     lockedEvents,
     hiddenKeys,
@@ -3461,6 +3615,166 @@ export default function App() {
     );
   };
 
+  // Feature: Exam Bar Color Customization handlers
+  const handleApplyExamBarColor = (rawHex: string, showFeedback = true) => {
+    setExamBarColorInput(rawHex);
+    const normalized = normalizeHexColor(rawHex);
+    if (!normalized) {
+      if (showFeedback) {
+        showToastNotification(
+          'Please enter a valid HEX color (e.g. #FEF2F2).',
+          'warning'
+        );
+      }
+      return;
+    }
+    setExamBarColor(normalized);
+    setExamBarColorInput(normalized);
+    if (showFeedback) {
+      showToastNotification(t.toastExamBarColorUpdated(normalized), 'success');
+    }
+  };
+
+  const handleExamBarColorTextChange = (text: string) => {
+    setExamBarColorInput(text);
+    const cleaned = text.trim().replace(/^#/, '');
+    if (/^[0-9A-Fa-f]{6}$/.test(cleaned)) {
+      const normalized = `#${cleaned.toUpperCase()}`;
+      setExamBarColor(normalized);
+    }
+  };
+
+  const handleResetExamBarColor = () => {
+    setExamBarColor(DEFAULT_EXAM_BAR_COLOR);
+    setExamBarColorInput(DEFAULT_EXAM_BAR_COLOR);
+    showToastNotification(
+      t.toastExamBarColorReset(DEFAULT_EXAM_BAR_COLOR),
+      'success'
+    );
+  };
+
+  const examBarResolvedColors = useMemo(() => {
+    const baseHex = normalizeHexColor(examBarColor) || DEFAULT_EXAM_BAR_COLOR;
+    const isDefault =
+      baseHex.toUpperCase() === DEFAULT_EXAM_BAR_COLOR.toUpperCase();
+    if (isDefault) {
+      return {
+        bg: '#FEF2F2',
+        border: '#EF4444',
+        text: '#991B1B',
+        activeBg: '#DC2626',
+        activeBorder: '#991B1B',
+        activeText: '#FFFFFF',
+      };
+    }
+    const light = isLightColor(baseHex);
+    const activeBg = adjustHexLightness(baseHex, light ? -0.32 : 0.22);
+    const activeLight = isLightColor(activeBg);
+    return {
+      bg: baseHex,
+      border: adjustHexLightness(baseHex, light ? -0.25 : 0.25),
+      text: light ? '#111827' : '#FFFFFF',
+      activeBg,
+      activeBorder: adjustHexLightness(activeBg, activeLight ? -0.25 : 0.25),
+      activeText: activeLight ? '#111827' : '#FFFFFF',
+    };
+  }, [examBarColor]);
+
+  // Precompute Monthly View weeks & tasks-by-date (Tasks ONLY — no lectures/tutorials/labs)
+  const monthViewData = useMemo(() => {
+    const year = currentMonthStart.getFullYear();
+    const month = currentMonthStart.getMonth();
+    const firstOfMonth = new Date(year, month, 1);
+    const lastOfMonth = new Date(year, month + 1, 0);
+    const gridStartSunday = getStartOfWeekSunday(firstOfMonth);
+
+    const tasksByISO: Record<
+      string,
+      (CourseTask & { resolvedColor: string; dueHHMM: string })[]
+    > = {};
+
+    for (const tsk of activeTasks) {
+      if (hiddenKeys[tsk.relationKey]) continue;
+      const d = new Date(tsk.deadlineISO);
+      if (Number.isNaN(d.getTime())) continue;
+      const iso = toLocalDateISO(d);
+      const dueHHMM = `${String(d.getHours()).padStart(2, '0')}:${String(
+        d.getMinutes()
+      ).padStart(2, '0')}`;
+      const resolvedColor = getTaskCourseColor(tsk);
+      if (!tasksByISO[iso]) {
+        tasksByISO[iso] = [];
+      }
+      tasksByISO[iso].push({
+        ...tsk,
+        resolvedColor,
+        dueHHMM,
+      });
+    }
+
+    for (const iso of Object.keys(tasksByISO)) {
+      tasksByISO[iso].sort((a, b) =>
+        a.deadlineISO.localeCompare(b.deadlineISO)
+      );
+    }
+
+    const weeks: {
+      weekKey: string;
+      days: {
+        date: Date;
+        dateISO: string;
+        dayOfMonth: number;
+        inCurrentMonth: boolean;
+      }[];
+    }[] = [];
+
+    const cursor = new Date(gridStartSunday);
+    while (cursor <= lastOfMonth || weeks.length < 5) {
+      const weekDays: {
+        date: Date;
+        dateISO: string;
+        dayOfMonth: number;
+        inCurrentMonth: boolean;
+      }[] = [];
+      for (let dIdx = 0; dIdx < 7; dIdx++) {
+        const cellDate = new Date(cursor);
+        cellDate.setDate(cursor.getDate() + dIdx);
+        weekDays.push({
+          date: cellDate,
+          dateISO: toLocalDateISO(cellDate),
+          dayOfMonth: cellDate.getDate(),
+          inCurrentMonth: cellDate.getMonth() === month,
+        });
+      }
+      weeks.push({
+        weekKey: weekDays[0].dateISO,
+        days: weekDays,
+      });
+      cursor.setDate(cursor.getDate() + 7);
+      if (weeks.length >= 6 || cursor > lastOfMonth) {
+        break;
+      }
+    }
+
+    return { weeks, tasksByISO };
+  }, [currentMonthStart, activeTasks, hiddenKeys, events, activeColorPalette]);
+
+  const handleToggleCalendarViewMode = () => {
+    setCalendarViewMode((prev) => {
+      if (prev === 'week') {
+        setCurrentMonthStart(
+          new Date(
+            currentWeekSunday.getFullYear(),
+            currentWeekSunday.getMonth(),
+            1
+          )
+        );
+        return 'month';
+      }
+      return 'week';
+    });
+  };
+
   const toggleExpandCourse = (courseId: string) => {
     setExpandedCourseId((prev) => (prev === courseId ? null : courseId));
   };
@@ -3876,7 +4190,9 @@ export default function App() {
                 >
                   <Text style={styles.spoonMenuItemText}>
                     {t.menuMyTasks}
-                    {activeTasks.length > 0 ? ` (${activeTasks.length})` : ''}
+                    {visibleDrawerTasks.length > 0
+                      ? ` (${visibleDrawerTasks.length})`
+                      : ''}
                   </Text>
                 </TouchableOpacity>
               )}
@@ -4121,6 +4437,43 @@ export default function App() {
                       </Text>
                     </TouchableOpacity>
                   </View>
+
+                  {/* 3. Exam Bar Color Customization Row */}
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    style={[
+                      styles.settingsOptionRow,
+                      styles.settingsOptionRowLast,
+                      {
+                        borderTopWidth: 1,
+                        borderTopColor: appTheme.settingsRowBorder,
+                      },
+                    ]}
+                    onPress={() => setExamBarColorModalVisible(true)}
+                  >
+                    <Text style={styles.settingsOptionText}>
+                      {t.btnExamBarColor}
+                    </Text>
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 8,
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: 20,
+                          height: 20,
+                          borderRadius: 10,
+                          backgroundColor: examBarResolvedColors.bg,
+                          borderWidth: 1.5,
+                          borderColor: examBarResolvedColors.border,
+                        }}
+                      />
+                      <Text style={styles.settingsOptionChevron}>›</Text>
+                    </View>
+                  </TouchableOpacity>
                 </View>
 
                 {/* SECTION 3: INTERFACE */}
@@ -4218,6 +4571,23 @@ export default function App() {
                       onValueChange={setFloatingMyTasks}
                       trackColor={{ false: '#374151', true: '#2563EB' }}
                       thumbColor={floatingMyTasks ? '#FFFFFF' : '#9CA3AF'}
+                    />
+                  </View>
+
+                  <View style={styles.settingsOptionRow}>
+                    <Text
+                      style={[
+                        styles.settingsOptionText,
+                        styles.settingsToggleLabelText,
+                      ]}
+                    >
+                      {t.hideExamDatesBarLabel}
+                    </Text>
+                    <Switch
+                      value={hideExamDatesBar}
+                      onValueChange={setHideExamDatesBar}
+                      trackColor={{ false: '#374151', true: '#2563EB' }}
+                      thumbColor={hideExamDatesBar ? '#FFFFFF' : '#9CA3AF'}
                     />
                   </View>
 
@@ -4836,6 +5206,98 @@ export default function App() {
           </View>
         </Modal>
 
+        {/* SETTINGS SUB-MODAL 3B: EXAM BAR COLOR */}
+        <Modal
+          visible={examBarColorModalVisible}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setExamBarColorModalVisible(false)}
+        >
+          <View style={styles.modalBackdrop}>
+            <View style={styles.settingsModalCard}>
+              <View style={styles.settingsHeaderRow}>
+                <View style={{ flex: 1, marginRight: 8 }}>
+                  <Text style={styles.settingsHeaderTitle}>
+                    {t.examBarColorModalTitle}
+                  </Text>
+                  <Text style={styles.settingsHeaderSubtitle}>
+                    {t.examBarColorModalSub(examBarResolvedColors.bg)}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => setExamBarColorModalVisible(false)}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Text style={styles.settingsHeaderCloseIcon}>✕</Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.settingsGroupBox}>
+                <View style={styles.settingsPaletteContainer}>
+                  <View style={styles.settingsPaletteInputRow}>
+                    <BaseColorPicker
+                      color={
+                        normalizeHexColor(examBarColorInput) ||
+                        examBarResolvedColors.bg ||
+                        DEFAULT_EXAM_BAR_COLOR
+                      }
+                      onSelectColor={(pickedHex) =>
+                        handleApplyExamBarColor(pickedHex, false)
+                      }
+                    />
+                    <TextInput
+                      style={styles.settingsPaletteHexInput}
+                      value={examBarColorInput}
+                      onChangeText={handleExamBarColorTextChange}
+                      placeholder={DEFAULT_EXAM_BAR_COLOR}
+                      placeholderTextColor={appTheme.textMuted}
+                      autoCapitalize="characters"
+                      autoCorrect={false}
+                      maxLength={7}
+                    />
+                    <TouchableOpacity
+                      style={styles.settingsPaletteApplyBtn}
+                      onPress={() =>
+                        handleApplyExamBarColor(examBarColorInput, true)
+                      }
+                    >
+                      <Text style={styles.settingsPaletteApplyBtnText}>
+                        {t.btnApply}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                  <Text style={styles.settingsPaletteTapHint}>
+                    {t.colorCircleTapHint}
+                  </Text>
+
+                  {examBarResolvedColors.bg.toUpperCase() !==
+                    DEFAULT_EXAM_BAR_COLOR.toUpperCase() && (
+                    <TouchableOpacity
+                      style={[
+                        styles.settingsPaletteResetBtn,
+                        { alignSelf: 'flex-start', marginTop: 4 },
+                      ]}
+                      onPress={handleResetExamBarColor}
+                    >
+                      <Text style={styles.settingsPaletteResetText}>
+                        {t.btnResetToDefault}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              </View>
+
+              <TouchableOpacity
+                style={styles.settingsCloseBtn}
+                activeOpacity={0.85}
+                onPress={() => setExamBarColorModalVisible(false)}
+              >
+                <Text style={styles.settingsCloseBtnText}>{t.btnDone}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+
         {/* SETTINGS SUB-MODAL 4: MOODLE SYNC OPTIONS */}
         <Modal
           visible={moodleOptionsModalVisible}
@@ -4958,13 +5420,21 @@ export default function App() {
 
             <View style={styles.weekRangeCenter}>
               <Text style={styles.weekRangeTitle}>
-                📅 {weekStartLabel} – {weekEndLabel}/{weekYearLabel} {t.rtlIndicator}
+                {calendarViewMode === 'month'
+                  ? `📅 ${
+                      t.monthNames[currentMonthStart.getMonth()] || ''
+                    } ${currentMonthStart.getFullYear()} ${t.rtlMonthIndicator}`
+                  : `📅 ${weekStartLabel} – ${weekEndLabel}/${weekYearLabel} ${t.rtlIndicator}`}
               </Text>
               <TouchableOpacity
                 style={styles.todayChip}
-                onPress={() =>
-                  setCurrentWeekSunday(getStartOfWeekSunday(new Date()))
-                }
+                onPress={() => {
+                  const now = new Date();
+                  setCurrentWeekSunday(getStartOfWeekSunday(now));
+                  setCurrentMonthStart(
+                    new Date(now.getFullYear(), now.getMonth(), 1)
+                  );
+                }}
               >
                 <Text style={styles.todayChipText}>{t.todayBtn}</Text>
               </TouchableOpacity>
@@ -4978,30 +5448,41 @@ export default function App() {
             </TouchableOpacity>
           </View>
 
-          {/* Tracked Course Exams Strip (Tap any exam to jump to its calendar week) */}
-          {trackedExams.length > 0 && (
+          {/* Tracked Course Exams Strip (Future & Today exams only; hidden when hideExamDatesBar is ON) */}
+          {!hideExamDatesBar && upcomingTrackedExams.length > 0 && (
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.examChipsRow}
             >
-              {trackedExams.map((ex) => {
-                const isThisWeek = currentWeekExamEvents.some(
-                  (e) => e.id === ex.id
-                );
+              {upcomingTrackedExams.map((ex) => {
+                const isThisWeek =
+                  calendarViewMode === 'week' &&
+                  currentWeekExamEvents.some((e) => e.id === ex.id);
                 return (
                   <TouchableOpacity
                     key={ex.id}
                     onPress={() => jumpToDateISO(ex.dateISO)}
                     style={[
                       styles.examJumpChip,
-                      isThisWeek && styles.examJumpChipActive,
+                      {
+                        backgroundColor: isThisWeek
+                          ? examBarResolvedColors.activeBg
+                          : examBarResolvedColors.bg,
+                        borderColor: isThisWeek
+                          ? examBarResolvedColors.activeBorder
+                          : examBarResolvedColors.border,
+                      },
                     ]}
                   >
                     <Text
                       style={[
                         styles.examJumpChipText,
-                        isThisWeek && { color: '#fff' },
+                        {
+                          color: isThisWeek
+                            ? examBarResolvedColors.activeText
+                            : examBarResolvedColors.text,
+                        },
                       ]}
                     >
                       📝 {ex.courseId} {ex.moedLabel}: {ex.displayDate}
@@ -5048,219 +5529,404 @@ export default function App() {
               ]}
               {...pinchPanResponder.panHandlers}
             >
-            {/* FEATURE 1: RTL DATE-AWARE DAY HEADERS + PINNED ALL-DAY COURSE TASKS (Thu on left ... Sun on far right) */}
-            <View style={styles.dayHeaderRow}>
-              <View style={styles.timeGutterHeader} />
-              {RTL_DAY_INDICES.map((dayIndex) => {
-                const dayName = t.days5[dayIndex] || DAYS[dayIndex];
-                const colDate = currentWeekDates[dayIndex];
-                const isToday = colDate?.dateISO === todayISO;
-                const hasExamOnDay = currentWeekExamEvents.some(
-                  (e) => e.day === dayIndex
-                );
-                const dayTasks = (currentWeekTasksByDay[dayIndex] || []).filter(
-                  (t) => !hiddenKeys[t.relationKey]
-                );
-
-                return (
-                  <View
-                    key={dayName}
-                    style={[
-                      styles.dayHeaderCell,
-                      isToday && styles.dayHeaderCellToday,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.dayHeaderText,
-                        isToday && styles.dayHeaderTextToday,
-                      ]}
+            {calendarViewMode === 'week' ? (
+              <>
+                {/* FEATURE 1: RTL DATE-AWARE DAY HEADERS + TOP-LEFT VIEW TOGGLE + PINNED ALL-DAY COURSE TASKS */}
+                <View style={styles.dayHeaderRow}>
+                  <View style={styles.timeGutterHeader}>
+                    <TouchableOpacity
+                      activeOpacity={0.78}
+                      style={styles.calendarViewToggleBtn}
+                      onPress={handleToggleCalendarViewMode}
+                      hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
                     >
-                      {dayName} {hasExamOnDay ? '📝' : ''}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.dayDateSubText,
-                        isToday && styles.dayHeaderTextToday,
-                      ]}
-                    >
-                      {colDate?.shortLabel}
-                    </Text>
+                      <Text style={styles.calendarViewToggleIcon}>🗓️</Text>
+                    </TouchableOpacity>
+                  </View>
+                  {RTL_DAY_INDICES.map((dayIndex) => {
+                    const dayName = t.days5[dayIndex] || DAYS[dayIndex];
+                    const colDate = currentWeekDates[dayIndex];
+                    const isToday = colDate?.dateISO === todayISO;
+                    const hasExamOnDay = currentWeekExamEvents.some(
+                      (e) => e.day === dayIndex
+                    );
+                    const dayTasks = (
+                      currentWeekTasksByDay[dayIndex] || []
+                    ).filter((t) => !hiddenKeys[t.relationKey]);
 
-                    {/* Pinned all-day tasks at the top of the day column matching course color */}
-                    {dayTasks.length > 0 && (
-                      <View style={styles.pinnedDayTasksContainer}>
-                        {dayTasks.map((tsk) => {
-                          const dueDate = new Date(tsk.deadlineISO);
-                          const dueTimeStr = !Number.isNaN(dueDate.getTime())
-                            ? `${dueDate
-                                .getHours()
-                                .toString()
-                                .padStart(2, '0')}:${dueDate
-                                .getMinutes()
-                                .toString()
-                                .padStart(2, '0')}`
-                            : '';
-                          return (
+                    return (
+                      <View
+                        key={dayName}
+                        style={[
+                          styles.dayHeaderCell,
+                          isToday && styles.dayHeaderCellToday,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.dayHeaderText,
+                            isToday && styles.dayHeaderTextToday,
+                          ]}
+                        >
+                          {dayName} {hasExamOnDay ? '📝' : ''}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.dayDateSubText,
+                            isToday && styles.dayHeaderTextToday,
+                          ]}
+                        >
+                          {colDate?.shortLabel}
+                        </Text>
+
+                        {/* Pinned all-day tasks at the top of the day column matching course color */}
+                        {dayTasks.length > 0 && (
+                          <View style={styles.pinnedDayTasksContainer}>
+                            {dayTasks.map((tsk) => {
+                              const dueDate = new Date(tsk.deadlineISO);
+                              const dueTimeStr = !Number.isNaN(
+                                dueDate.getTime()
+                              )
+                                ? `${dueDate
+                                    .getHours()
+                                    .toString()
+                                    .padStart(2, '0')}:${dueDate
+                                    .getMinutes()
+                                    .toString()
+                                    .padStart(2, '0')}`
+                                : '';
+                              return (
+                                <TouchableOpacity
+                                  key={tsk.id}
+                                  activeOpacity={0.85}
+                                  onPress={() => setSelectedTask(tsk)}
+                                  style={[
+                                    styles.pinnedDayTaskChip,
+                                    { backgroundColor: tsk.color },
+                                  ]}
+                                >
+                                  <Text
+                                    style={styles.pinnedDayTaskChipText}
+                                    numberOfLines={1}
+                                  >
+                                    📌 {tsk.title}
+                                    {dueTimeStr ? ` (${dueTimeStr})` : ''}
+                                  </Text>
+                                </TouchableOpacity>
+                              );
+                            })}
+                          </View>
+                        )}
+                      </View>
+                    );
+                  })}
+                </View>
+
+                {/* WEEKLY SCHEDULE GRID WITH RTL COLUMNS, TAP-TO-CREATE & CURRENT TIME INDICATOR */}
+                <ScrollView
+                  nativeID="meatspoon-calendar-scroll"
+                  style={styles.gridScroll}
+                  scrollEnabled={!isPinching}
+                >
+                  <View style={styles.gridContainer}>
+                    {/* Skin Background Overlay Layer (Corkboard, Lego Baseplate, Comics, Lined Notebook, Paper-cuts) */}
+                    <SkinnedCalendarBackground
+                      skin={calendarSkin}
+                      appTheme={appTheme}
+                      hoursCount={hours.length}
+                      pixelsPerHour={pixelsPerHour}
+                    />
+
+                    {/* Left Time Column */}
+                    <View style={styles.timeGutter}>
+                      {hours.map((h) => (
+                        <View
+                          key={h}
+                          style={[styles.timeCell, { height: pixelsPerHour }]}
+                        >
+                          <Text style={styles.timeText}>{`${h}:00`}</Text>
+                        </View>
+                      ))}
+                    </View>
+
+                    {/* Feature 1: 5 Day Columns rendered RTL (Thursday = 4 on left, Sunday = 0 on far right) */}
+                    {RTL_DAY_INDICES.map((dayIndex) => {
+                      const visibleRegularEvents = events.filter(
+                        (e) =>
+                          e.day === dayIndex &&
+                          !hiddenKeys[getEventRelationKey(e)]
+                      );
+                      const visibleExamEvents = currentWeekExamEvents.filter(
+                        (e) =>
+                          e.day === dayIndex &&
+                          !hiddenKeys[getEventRelationKey(e)]
+                      );
+                      const visibleTaskEvents = currentWeekTaskEvents.filter(
+                        (e) =>
+                          e.day === dayIndex &&
+                          !hiddenKeys[getEventRelationKey(e)]
+                      );
+
+                      const combinedDayEvents = [
+                        ...visibleRegularEvents,
+                        ...visibleExamEvents,
+                        ...visibleTaskEvents,
+                      ];
+                      const positionedEvents =
+                        layoutDayEvents(combinedDayEvents);
+
+                      return (
+                        <View key={dayIndex} style={styles.dayColumn}>
+                          {/* Feature 3: Pressable empty hour slots to open Custom Event modal with pre-filled times */}
+                          {hours.map((h) => (
                             <TouchableOpacity
-                              key={tsk.id}
-                              activeOpacity={0.85}
-                              onPress={() => setSelectedTask(tsk)}
+                              key={h}
+                              activeOpacity={0.6}
+                              onPress={(evt) =>
+                                handleEmptySlotTap(dayIndex, h, evt)
+                              }
                               style={[
-                                styles.pinnedDayTaskChip,
-                                { backgroundColor: tsk.color },
+                                styles.gridCell,
+                                { height: pixelsPerHour },
                               ]}
-                            >
-                              <Text
-                                style={styles.pinnedDayTaskChipText}
-                                numberOfLines={1}
-                              >
-                                📌 {tsk.title}
-                                {dueTimeStr ? ` (${dueTimeStr})` : ''}
-                              </Text>
-                            </TouchableOpacity>
-                          );
-                        })}
+                            />
+                          ))}
+
+                          {/* Rendered Schedule, Exam & Task Blocks in 4-Line Format via SkinnedEventCard */}
+                          {positionedEvents.map((ev) => {
+                            const top =
+                              (ev.startHour - START_HOUR) * pixelsPerHour;
+                            const height =
+                              (ev.endHour - ev.startHour) * pixelsPerHour;
+                            const widthPct = 100 / ev.totalCols;
+                            const leftPct = ev.colIndex * widthPct;
+
+                            const relationKey = getEventRelationKey(ev);
+                            const isHighlighted =
+                              highlightedKey !== null &&
+                              highlightedKey === relationKey;
+                            const isDimmed =
+                              highlightedKey !== null &&
+                              highlightedKey !== relationKey;
+                            const isExam = ev.type === 'Exam';
+                            const isTask = ev.type === 'Task';
+
+                            return (
+                              <SkinnedEventCard
+                                key={ev.id}
+                                skin={calendarSkin}
+                                event={ev}
+                                typeLabel={t.formatEventTypeLabel(ev.type)}
+                                top={top}
+                                height={height}
+                                widthPct={widthPct}
+                                leftPct={leftPct}
+                                isHighlighted={isHighlighted}
+                                isDimmed={isDimmed}
+                                isExam={isExam}
+                                isTask={isTask}
+                                isDarkTheme={appTheme.isDark}
+                                onPress={() => {
+                                  if (isTask && ev.taskId) {
+                                    const foundTask = tasks.find(
+                                      (t) => t.id === ev.taskId
+                                    );
+                                    if (foundTask) {
+                                      setSelectedTask(foundTask);
+                                      return;
+                                    }
+                                  }
+                                  setSelectedEvent(ev);
+                                }}
+                              />
+                            );
+                          })}
+                        </View>
+                      );
+                    })}
+
+                    {/* Feature 5: Current Real-World Time Horizontal Timeline Indicator */}
+                    {showCurrentTimeIndicator && (
+                      <View
+                        pointerEvents="none"
+                        style={[
+                          styles.currentTimeLineContainer,
+                          { top: currentTimeTopPx },
+                        ]}
+                      >
+                        <View style={styles.currentTimeBadge}>
+                          <Text style={styles.currentTimeBadgeText}>
+                            {currentTimeFormatted}
+                          </Text>
+                        </View>
+                        <View style={styles.currentTimeDot} />
+                        <View style={styles.currentTimeHorizontalBar} />
                       </View>
                     )}
                   </View>
-                );
-              })}
-            </View>
-
-            {/* WEEKLY SCHEDULE GRID WITH RTL COLUMNS, TAP-TO-CREATE & CURRENT TIME INDICATOR */}
-            <ScrollView
-              nativeID="meatspoon-calendar-scroll"
-              style={styles.gridScroll}
-              scrollEnabled={!isPinching}
-            >
-              <View style={styles.gridContainer}>
-                {/* Skin Background Overlay Layer (Corkboard, Lego Baseplate, Comics, Lined Notebook, Paper-cuts) */}
-                <SkinnedCalendarBackground
-                  skin={calendarSkin}
-                  appTheme={appTheme}
-                  hoursCount={hours.length}
-                  pixelsPerHour={pixelsPerHour}
-                />
-
-                {/* Left Time Column */}
-                <View style={styles.timeGutter}>
-                  {hours.map((h) => (
-                    <View
-                      key={h}
-                      style={[styles.timeCell, { height: pixelsPerHour }]}
+                </ScrollView>
+              </>
+            ) : (
+              <>
+                {/* MONTHLY CALENDAR VIEW (TASKS ONLY — RTL Sat on left ... Sun on right) */}
+                <View style={styles.dayHeaderRow}>
+                  <View style={styles.timeGutterHeader}>
+                    <TouchableOpacity
+                      activeOpacity={0.78}
+                      style={[
+                        styles.calendarViewToggleBtn,
+                        styles.calendarViewToggleBtnActive,
+                      ]}
+                      onPress={handleToggleCalendarViewMode}
+                      hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
                     >
-                      <Text style={styles.timeText}>{`${h}:00`}</Text>
+                      <Text style={styles.calendarViewToggleIcon}>📊</Text>
+                    </TouchableOpacity>
+                  </View>
+                  {RTL_MONTH_DAY_INDICES.map((dayIdx) => (
+                    <View key={`m-hdr-${dayIdx}`} style={styles.dayHeaderCell}>
+                      <Text style={styles.dayHeaderText} numberOfLines={1}>
+                        {t.daysFull[dayIdx]}
+                      </Text>
                     </View>
                   ))}
                 </View>
 
-                {/* Feature 1: 5 Day Columns rendered RTL (Thursday = 4 on left, Sunday = 0 on far right) */}
-                {RTL_DAY_INDICES.map((dayIndex) => {
-                  const visibleRegularEvents = events.filter(
-                    (e) =>
-                      e.day === dayIndex &&
-                      !hiddenKeys[getEventRelationKey(e)]
-                  );
-                  const visibleExamEvents = currentWeekExamEvents.filter(
-                    (e) =>
-                      e.day === dayIndex &&
-                      !hiddenKeys[getEventRelationKey(e)]
-                  );
-                  const visibleTaskEvents = currentWeekTaskEvents.filter(
-                    (e) =>
-                      e.day === dayIndex &&
-                      !hiddenKeys[getEventRelationKey(e)]
-                  );
+                <ScrollView
+                  nativeID="meatspoon-calendar-scroll"
+                  style={styles.gridScroll}
+                >
+                  <View style={styles.monthGridContainer}>
+                    <SkinnedCalendarBackground
+                      skin={calendarSkin}
+                      appTheme={appTheme}
+                      hoursCount={Math.max(10, monthViewData.weeks.length * 2)}
+                      pixelsPerHour={58}
+                    />
 
-                  const combinedDayEvents = [
-                    ...visibleRegularEvents,
-                    ...visibleExamEvents,
-                    ...visibleTaskEvents,
-                  ];
-                  const positionedEvents = layoutDayEvents(combinedDayEvents);
+                    {/* Left Gutter Column (keeps 7 day columns aligned with header & notebook margin line) */}
+                    <View style={styles.monthLeftGutter} />
 
-                  return (
-                    <View key={dayIndex} style={styles.dayColumn}>
-                      {/* Feature 3: Pressable empty hour slots to open Custom Event modal with pre-filled times */}
-                      {hours.map((h) => (
-                        <TouchableOpacity
-                          key={h}
-                          activeOpacity={0.6}
-                          onPress={(evt) => handleEmptySlotTap(dayIndex, h, evt)}
-                          style={[styles.gridCell, { height: pixelsPerHour }]}
-                        />
+                    <View style={styles.monthWeeksColumn}>
+                      {monthViewData.weeks.map((wk) => (
+                        <View key={wk.weekKey} style={styles.monthWeekRow}>
+                          {RTL_MONTH_DAY_INDICES.map((colDayIdx) => {
+                            const cell = wk.days[colDayIdx];
+                            const isToday = cell.dateISO === todayISO;
+                            const dayTasks =
+                              monthViewData.tasksByISO[cell.dateISO] || [];
+
+                            return (
+                              <View
+                                key={cell.dateISO}
+                                style={[
+                                  styles.monthDayCell,
+                                  isToday && styles.monthDayCellToday,
+                                  !cell.inCurrentMonth &&
+                                    styles.monthDayCellOutside,
+                                ]}
+                              >
+                                <View style={styles.monthDayTopRow}>
+                                  <View
+                                    style={[
+                                      styles.monthDayNumberBadge,
+                                      isToday &&
+                                        styles.monthDayNumberBadgeToday,
+                                    ]}
+                                  >
+                                    <Text
+                                      style={[
+                                        styles.monthDayNumberText,
+                                        isToday &&
+                                          styles.monthDayNumberTextToday,
+                                      ]}
+                                    >
+                                      {cell.dayOfMonth}
+                                    </Text>
+                                  </View>
+                                </View>
+
+                                <View style={styles.monthTasksList}>
+                                  {dayTasks.map((tsk) => {
+                                    const isNotebook =
+                                      calendarSkin === 'notebook';
+                                    const isComics = calendarSkin === 'comics';
+                                    const isCork =
+                                      calendarSkin === 'corkboard';
+                                    const lightColor = isLightColor(
+                                      tsk.resolvedColor
+                                    );
+                                    const pillTextCol = isNotebook
+                                      ? '#14141F'
+                                      : lightColor
+                                      ? '#111827'
+                                      : '#FFFFFF';
+
+                                    return (
+                                      <TouchableOpacity
+                                        key={tsk.id}
+                                        activeOpacity={0.82}
+                                        onPress={() =>
+                                          setSelectedTask({
+                                            ...tsk,
+                                            color: tsk.resolvedColor,
+                                          })
+                                        }
+                                        style={[
+                                          styles.monthTaskPill,
+                                          {
+                                            backgroundColor: isNotebook
+                                              ? `${tsk.resolvedColor}66`
+                                              : tsk.resolvedColor,
+                                            borderRadius: isCork
+                                              ? 2
+                                              : isComics
+                                              ? 3
+                                              : 5,
+                                            borderWidth: isComics
+                                              ? 1.5
+                                              : isNotebook
+                                              ? 0
+                                              : 1,
+                                            borderColor: isComics
+                                              ? '#000000'
+                                              : 'rgba(255,255,255,0.35)',
+                                            borderLeftWidth: isNotebook
+                                              ? 3
+                                              : isComics
+                                              ? 1.5
+                                              : 1,
+                                            borderLeftColor: isNotebook
+                                              ? tsk.resolvedColor
+                                              : isComics
+                                              ? '#000000'
+                                              : 'rgba(255,255,255,0.35)',
+                                          },
+                                        ]}
+                                      >
+                                        <Text
+                                          style={[
+                                            styles.monthTaskPillText,
+                                            { color: pillTextCol },
+                                          ]}
+                                          numberOfLines={2}
+                                        >
+                                          📌 {tsk.title}
+                                        </Text>
+                                      </TouchableOpacity>
+                                    );
+                                  })}
+                                </View>
+                              </View>
+                            );
+                          })}
+                        </View>
                       ))}
-
-                      {/* Rendered Schedule, Exam & Task Blocks in 4-Line Format via SkinnedEventCard */}
-                      {positionedEvents.map((ev) => {
-                        const top = (ev.startHour - START_HOUR) * pixelsPerHour;
-                        const height = (ev.endHour - ev.startHour) * pixelsPerHour;
-                        const widthPct = 100 / ev.totalCols;
-                        const leftPct = ev.colIndex * widthPct;
-
-                        const relationKey = getEventRelationKey(ev);
-                        const isHighlighted =
-                          highlightedKey !== null && highlightedKey === relationKey;
-                        const isDimmed =
-                          highlightedKey !== null && highlightedKey !== relationKey;
-                        const isExam = ev.type === 'Exam';
-                        const isTask = ev.type === 'Task';
-
-                        return (
-                          <SkinnedEventCard
-                            key={ev.id}
-                            skin={calendarSkin}
-                            event={ev}
-                            typeLabel={t.formatEventTypeLabel(ev.type)}
-                            top={top}
-                            height={height}
-                            widthPct={widthPct}
-                            leftPct={leftPct}
-                            isHighlighted={isHighlighted}
-                            isDimmed={isDimmed}
-                            isExam={isExam}
-                            isTask={isTask}
-                            isDarkTheme={appTheme.isDark}
-                            onPress={() => {
-                              if (isTask && ev.taskId) {
-                                const foundTask = tasks.find(
-                                  (t) => t.id === ev.taskId
-                                );
-                                if (foundTask) {
-                                  setSelectedTask(foundTask);
-                                  return;
-                                }
-                              }
-                              setSelectedEvent(ev);
-                            }}
-                          />
-                        );
-                      })}
                     </View>
-                  );
-                })}
-
-                {/* Feature 5: Current Real-World Time Horizontal Timeline Indicator */}
-                {showCurrentTimeIndicator && (
-                  <View
-                    pointerEvents="none"
-                    style={[
-                      styles.currentTimeLineContainer,
-                      { top: currentTimeTopPx },
-                    ]}
-                  >
-                    <View style={styles.currentTimeBadge}>
-                      <Text style={styles.currentTimeBadgeText}>
-                        {currentTimeFormatted}
-                      </Text>
-                    </View>
-                    <View style={styles.currentTimeDot} />
-                    <View style={styles.currentTimeHorizontalBar} />
                   </View>
-                )}
-              </View>
-            </ScrollView>
+                </ScrollView>
+              </>
+            )}
             </Animated.View>
 
             {/* Feature 3: Draggable & 4-Corner Magnetized Floating "Free Time" Button (Clock Emoji Only) */}
@@ -5297,10 +5963,12 @@ export default function App() {
                 ]}
               >
                 <Text style={styles.floatingFreeTimeEmoji}>📋</Text>
-                {activeTasks.length > 0 && (
+                {visibleDrawerTasks.length > 0 && (
                   <View style={styles.floatingTasksCountBadge}>
                     <Text style={styles.floatingTasksCountBadgeText}>
-                      {activeTasks.length > 99 ? '99+' : activeTasks.length}
+                      {visibleDrawerTasks.length > 99
+                        ? '99+'
+                        : visibleDrawerTasks.length}
                     </Text>
                   </View>
                 )}
@@ -6723,6 +7391,15 @@ export default function App() {
                 </View>
               </View>
 
+              <Text style={styles.sectionLabel}>{t.taskStartDateLabel}</Text>
+              <TextInput
+                style={styles.searchInput}
+                placeholder={t.taskStartDatePlaceholder}
+                placeholderTextColor={appTheme.textMuted}
+                value={taskStartDateStr}
+                onChangeText={setTaskStartDateStr}
+              />
+
               <TextInput
                 style={styles.searchInput}
                 placeholder={t.taskDescriptionPlaceholder}
@@ -6806,6 +7483,32 @@ export default function App() {
                   </Text>
 
                   <View style={styles.taskDetailMetaBox}>
+                    {selectedTask.startISO ? (
+                      <View style={{ marginBottom: 8 }}>
+                        <Text style={styles.taskDetailMetaLabel}>
+                          {t.taskOpensAtLabel}
+                        </Text>
+                        <Text style={styles.taskDetailMetaValue}>
+                          {(() => {
+                            const sd = new Date(selectedTask.startISO);
+                            if (Number.isNaN(sd.getTime())) {
+                              return selectedTask.startISO;
+                            }
+                            const dayLbl =
+                              t.daysFull[sd.getDay()] ||
+                              DAYS[sd.getDay()] ||
+                              '';
+                            const dd = String(sd.getDate()).padStart(2, '0');
+                            const mm = String(sd.getMonth() + 1).padStart(
+                              2,
+                              '0'
+                            );
+                            const yyyy = sd.getFullYear();
+                            return `${dayLbl}, ${dd}/${mm}/${yyyy}`;
+                          })()}
+                        </Text>
+                      </View>
+                    ) : null}
                     <Text style={styles.taskDetailMetaLabel}>
                       {t.dueDateAndTimeLabel}
                     </Text>
@@ -7091,11 +7794,47 @@ export default function App() {
                   return `${dayLabel} ${dd}/${mm} • ${hh}:${min}`;
                 };
 
-                const toggleTaskMinimized = (taskId: string) => {
-                  setMinimizedTaskIds((prev) => ({
-                    ...prev,
-                    [taskId]: !prev[taskId],
-                  }));
+                const toggleTaskMinimized = (tsk: CourseTask) => {
+                  const currentlyMinimized = isTaskEffectivelyMinimized(
+                    tsk,
+                    nowMs,
+                    minimizedTaskIds,
+                    expandedFutureTaskIds
+                  );
+                  const startMs = tsk.startISO
+                    ? new Date(tsk.startISO).getTime()
+                    : NaN;
+                  const isFutureStart =
+                    !Number.isNaN(startMs) && startMs > nowMs;
+
+                  if (currentlyMinimized) {
+                    // User manually expands/restores this task
+                    setMinimizedTaskIds((prev) => {
+                      if (!prev[tsk.id]) return prev;
+                      const next = { ...prev };
+                      delete next[tsk.id];
+                      return next;
+                    });
+                    if (isFutureStart) {
+                      setExpandedFutureTaskIds((prev) => ({
+                        ...prev,
+                        [tsk.id]: true,
+                      }));
+                    }
+                  } else {
+                    // User manually minimizes ("-") this task
+                    setMinimizedTaskIds((prev) => ({
+                      ...prev,
+                      [tsk.id]: true,
+                    }));
+                    if (expandedFutureTaskIds[tsk.id]) {
+                      setExpandedFutureTaskIds((prev) => {
+                        const next = { ...prev };
+                        delete next[tsk.id];
+                        return next;
+                      });
+                    }
+                  }
                 };
 
                 const toggleBundleMinimized = (bundleKey: string) => {
@@ -7113,7 +7852,28 @@ export default function App() {
                     !isDone && !Number.isNaN(deadlineMs) && deadlineMs < nowMs;
                   const countdown = t.formatTaskCountdown(tsk.deadlineISO, nowMs);
                   const taskColor = getTaskCourseColor(tsk);
-                  const isMinimized = Boolean(minimizedTaskIds[tsk.id]);
+                  const isMinimized =
+                    !isDone &&
+                    isTaskEffectivelyMinimized(
+                      tsk,
+                      nowMs,
+                      minimizedTaskIds,
+                      expandedFutureTaskIds
+                    );
+                  const startMs = tsk.startISO
+                    ? new Date(tsk.startISO).getTime()
+                    : NaN;
+                  const isFutureStart =
+                    !Number.isNaN(startMs) && startMs > nowMs;
+                  const futureStartShortLabel = isFutureStart
+                    ? (() => {
+                        const sd = new Date(startMs);
+                        return `${String(sd.getDate()).padStart(
+                          2,
+                          '0'
+                        )}/${String(sd.getMonth() + 1).padStart(2, '0')}`;
+                      })()
+                    : '';
                   const accentColor = isDone
                     ? '#9CA3AF'
                     : isOverdue
@@ -7125,7 +7885,7 @@ export default function App() {
                       <TouchableOpacity
                         key={tsk.id}
                         activeOpacity={0.78}
-                        onPress={() => toggleTaskMinimized(tsk.id)}
+                        onPress={() => toggleTaskMinimized(tsk)}
                         style={[
                           styles.myTasksItemMinimizedRow,
                           { borderLeftColor: accentColor },
@@ -7153,6 +7913,11 @@ export default function App() {
                             ]}
                             numberOfLines={1}
                           >
+                            {isFutureStart
+                              ? `${t.taskOpensFutureHint(
+                                  futureStartShortLabel
+                                )} • `
+                              : ''}
                             {formatCompactDue(tsk.deadlineISO)}
                           </Text>
                           <Text style={styles.myTasksMinimizedChevron}>▾</Text>
@@ -7286,7 +8051,7 @@ export default function App() {
                         <TouchableOpacity
                           activeOpacity={0.8}
                           style={styles.myTasksMinimizeBtn}
-                          onPress={() => toggleTaskMinimized(tsk.id)}
+                          onPress={() => toggleTaskMinimized(tsk)}
                           hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                         >
                           <Text style={styles.myTasksMinimizeBtnText}>–</Text>
@@ -9404,7 +10169,104 @@ function createAppStyles(
       borderBottomWidth: skinChrome.gridCellBorderBottomWidth,
       borderColor: skinChrome.dayHeaderBorder,
     },
-    timeGutterHeader: { width: 46 },
+    timeGutterHeader: {
+      width: 46,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 3,
+    },
+    calendarViewToggleBtn: {
+      width: 34,
+      height: 28,
+      borderRadius: 7,
+      backgroundColor: theme.isDark
+        ? 'rgba(255,255,255,0.12)'
+        : 'rgba(15,23,42,0.10)',
+      borderWidth: 1,
+      borderColor: skinChrome.dayHeaderBorder,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    calendarViewToggleBtnActive: {
+      backgroundColor: '#2563EB',
+      borderColor: '#60A5FA',
+    },
+    calendarViewToggleIcon: {
+      fontSize: 14,
+    },
+    monthGridContainer: {
+      flexDirection: 'row',
+      position: 'relative',
+      minHeight: 540,
+    },
+    monthLeftGutter: {
+      width: 46,
+      backgroundColor: skinChrome.timeGutterBg,
+      borderRightWidth: skinChrome.dayColumnBorderLeftWidth,
+      borderColor: skinChrome.dayColumnBorderColor,
+    },
+    monthWeeksColumn: {
+      flex: 1,
+      flexDirection: 'column',
+    },
+    monthWeekRow: {
+      flexDirection: 'row',
+      minHeight: 96,
+      borderBottomWidth: skinChrome.gridCellBorderBottomWidth,
+      borderColor: skinChrome.gridCellBorderColor,
+    },
+    monthDayCell: {
+      flex: 1,
+      paddingHorizontal: 3,
+      paddingVertical: 4,
+      borderLeftWidth: skinChrome.dayColumnBorderLeftWidth,
+      borderColor: skinChrome.dayColumnBorderColor,
+    },
+    monthDayCellToday: {
+      backgroundColor: theme.isDark
+        ? 'rgba(59, 130, 246, 0.14)'
+        : 'rgba(59, 130, 246, 0.11)',
+    },
+    monthDayCellOutside: {
+      opacity: 0.42,
+    },
+    monthDayTopRow: {
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+      marginBottom: 3,
+    },
+    monthDayNumberBadge: {
+      minWidth: 20,
+      height: 20,
+      borderRadius: 10,
+      paddingHorizontal: 4,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    monthDayNumberBadgeToday: {
+      backgroundColor: '#2563EB',
+    },
+    monthDayNumberText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: skinChrome.dayHeaderText,
+    },
+    monthDayNumberTextToday: {
+      color: '#FFFFFF',
+      fontWeight: '800',
+    },
+    monthTasksList: {
+      gap: 3,
+    },
+    monthTaskPill: {
+      paddingHorizontal: 4,
+      paddingVertical: 2.5,
+    },
+    monthTaskPillText: {
+      fontSize: 9,
+      fontWeight: '700',
+      lineHeight: 11.5,
+    },
     dayHeaderCell: {
       flex: 1,
       paddingVertical: 5,

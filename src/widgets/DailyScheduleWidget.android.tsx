@@ -308,6 +308,21 @@ function renderEventItemRow(
 
   // Build compact, lightweight skin-specific FlexWidget card style (no vertical padding bloat)
   const getSkinnedCardStyle = (): any => {
+    const examBorderOverride =
+      event.type === 'Exam'
+        ? {
+            borderTopWidth: 2,
+            borderBottomWidth: 2,
+            borderLeftWidth: 2,
+            borderRightWidth: 2,
+            borderTopColor: '#DC2626' as `#${string}`,
+            borderBottomColor: '#DC2626' as `#${string}`,
+            borderLeftColor: '#DC2626' as `#${string}`,
+            borderRightColor: '#DC2626' as `#${string}`,
+            borderColor: '#DC2626' as `#${string}`,
+          }
+        : null;
+
     const common = {
       width: 'match_parent' as const,
       height: cardHeight,
@@ -326,6 +341,7 @@ function renderEventItemRow(
         borderRightWidth: 2,
         borderBottomColor: '#2B160466',
         borderRightColor: '#2B160455',
+        ...(examBorderOverride || {}),
       };
     }
 
@@ -342,6 +358,7 @@ function renderEventItemRow(
         borderLeftColor: '#FFFFFF73',
         borderBottomColor: '#00000066',
         borderRightColor: '#00000066',
+        ...(examBorderOverride || {}),
       };
     }
 
@@ -355,6 +372,7 @@ function renderEventItemRow(
         borderBottomWidth: 3,
         borderRightWidth: 3,
         borderColor: '#000000',
+        ...(examBorderOverride || {}),
       };
     }
 
@@ -367,6 +385,7 @@ function renderEventItemRow(
         borderRightWidth: 1,
         borderLeftColor: baseHex,
         borderRightColor: toHexWithAlpha(baseHex, '99'),
+        ...(examBorderOverride || {}),
       };
     }
 
@@ -379,6 +398,7 @@ function renderEventItemRow(
         borderRightWidth: 2,
         borderBottomColor: '#00000066',
         borderRightColor: '#0000004D',
+        ...(examBorderOverride || {}),
       };
     }
 
@@ -386,6 +406,7 @@ function renderEventItemRow(
       ...common,
       backgroundColor: baseHex,
       borderRadius: isCompactFitCard ? 6 : 8,
+      ...(examBorderOverride || {}),
     };
   };
 

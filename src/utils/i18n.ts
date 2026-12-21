@@ -52,6 +52,36 @@ export function getAppStrings(lang: AppLanguage) {
     daysFull: isHe
       ? ["יום א'", "יום ב'", "יום ג'", "יום ד'", "יום ה'", "יום ו'", 'שבת']
       : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+    monthNames: isHe
+      ? [
+          'ינואר',
+          'פברואר',
+          'מרץ',
+          'אפריל',
+          'מאי',
+          'יוני',
+          'יולי',
+          'אוגוסט',
+          'ספטמבר',
+          'אוקטובר',
+          'נובמבר',
+          'דצמבר',
+        ]
+      : [
+          'January',
+          'February',
+          'March',
+          'April',
+          'May',
+          'June',
+          'July',
+          'August',
+          'September',
+          'October',
+          'November',
+          'December',
+        ],
+    rtlMonthIndicator: isHe ? "(א' ➔ שבת)" : '(RTL: Sun ➔)',
     friTag: isHe ? 'ו׳' : 'Fri',
     satTag: isHe ? 'שבת' : 'Sat',
 
@@ -282,6 +312,22 @@ export function getAppStrings(lang: AppLanguage) {
     btnCustomPalette: isHe ? '🎨 ערכת צבעים' : '🎨 Custom Palette',
     calendarSkinBtn: isHe ? '🖼️ עיצוב מערכת' : '🖼️ Calendar Skin',
     btnCalendarSkin: isHe ? '🖼️ עיצוב מערכת' : '🖼️ Calendar Skin',
+    btnExamBarColor: isHe ? '📝 צבע סרגל מבחנים' : '📝 Exam Bar Color',
+    examBarColorModalTitle: isHe
+      ? '📝 צבע סרגל מבחנים'
+      : '📝 Exam Bar Color',
+    examBarColorModalSub: (hex: string) =>
+      isHe
+        ? `צבע תגיות המבחנים בסרגל העליון מעל היומן (${hex})`
+        : `Top exam dates pills strip above the calendar (${hex})`,
+    toastExamBarColorUpdated: (hex: string) =>
+      isHe
+        ? `צבע סרגל המבחנים עודכן ל-${hex}`
+        : `Exam bar color updated to ${hex}`,
+    toastExamBarColorReset: (hex: string) =>
+      isHe
+        ? `צבע סרגל המבחנים אופס לברירת מחדל (${hex})`
+        : `Reset exam bar color to default (${hex})`,
 
     // Appearance Sub-Modals
     primaryColorModalTitle: isHe ? '🎨 צבע ראשי' : '🎨 Primary Color',
@@ -486,6 +532,9 @@ export function getAppStrings(lang: AppLanguage) {
       ? 'כפתור זמן פנוי צף'
       : 'Floating Free Time',
     floatingMyTasksLabel: isHe ? 'כפתור מטלות צף' : 'Floating My Tasks',
+    hideExamDatesBarLabel: isHe
+      ? 'הסתר סרגל מבחנים'
+      : 'Hide Exam Dates Bar',
     widgetSideTimeAxisLabel: isHe
       ? 'הצג ציר שעות בווידג׳ט'
       : 'Widget Side Time Axis',
@@ -863,6 +912,15 @@ export function getAppStrings(lang: AppLanguage) {
       ? 'תאריך הגשה (DD/MM/YYYY):'
       : 'Deadline Date (DD/MM/YYYY):',
     deadlineTimeLabel: isHe ? 'שעה (HH:MM):' : 'Time (HH:MM):',
+    taskStartDateLabel: isHe
+      ? 'תאריך פתיחה (אופציונלי — ממוזער עד הפתיחה):'
+      : 'Start Date (Optional — auto-minimized until start):',
+    taskStartDatePlaceholder: isHe
+      ? 'אופציונלי (DD/MM/YYYY)'
+      : 'Optional (DD/MM/YYYY)',
+    taskOpensAtLabel: isHe ? '🟢 תאריך פתיחה:' : '🟢 Opens / Start Date:',
+    taskOpensFutureHint: (dateLabel: string) =>
+      isHe ? `נפתח ב-${dateLabel}` : `Opens ${dateLabel}`,
     taskDescPlaceholder: isHe
       ? 'תיאור / הערות (אופציונלי)'
       : 'Description / notes (optional)',

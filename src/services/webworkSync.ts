@@ -98,6 +98,24 @@ export const WEBWORK_INJECTED_SYNC_SCRIPT = `
     return true;
   }
 
+  function parseWillOpenIso(text) {
+    if (!text) return null;
+    // Matches "Will open on 28.12.2026 @ 08:00" or "Opens 28/12/2026 at 08:00" or "נפתח בתאריך 28.12.2026"
+    var m = text.match(/(?:Will\\s*open(?:\\s*on)?|Opens(?:\\s*on)?|נפתח(?:\\s*ב(?:תאריך)?)?)[:\\s]*(\\d{1,2})[./-](\\d{1,2})[./-](\\d{2,4})(?:\\s*(?:@|at|,|\\s)\\s*(\\d{1,2}):(\\d{2}))?/i);
+    if (!m) return null;
+    var p1 = parseInt(m[1], 10);
+    var p2 = parseInt(m[2], 10);
+    var year = parseInt(m[3], 10);
+    if (year < 100) year += 2000;
+    var day = p1 > 12 ? p1 : p2 > 12 ? p2 : (/\\b(am|pm|will\\s*open)\\b/i.test(text) && text.indexOf('/') !== -1 ? p2 : p1);
+    var month = day === p1 ? p2 : p1;
+    var hour = m[4] ? parseInt(m[4], 10) : 8;
+    var minute = m[5] ? parseInt(m[5], 10) : 0;
+    var d = new Date(year, month - 1, day, hour, minute, 0, 0);
+    if (isNaN(d.getTime())) return null;
+    return d.toISOString();
+  }
+
   function parseOpenDueIso(text) {
     if (!text) return null;
     // Matches ".Open. Due 19.11.2026 @ 23:59" or "Open. Due DD.MM.YYYY @ HH:MM"
@@ -247,6 +265,7 @@ export const WEBWORK_INJECTED_SYNC_SCRIPT = `
 
       results.push({
         setName: setName.replace(/_/g, ' '),
+        startISO: parseWillOpenIso(elText) || undefined,
         deadlineISO: iso,
         statusText: cleanStatus,
         courseHint: courseHint,
@@ -297,6 +316,7 @@ export const WEBWORK_INJECTED_SYNC_SCRIPT = `
 
       results.push({
         setName: fallbackName.replace(/_/g, ' '),
+        startISO: parseWillOpenIso(rowText) || undefined,
         deadlineISO: parseOpenDueIso(rowText) || undefined,
         statusText: rowText,
         courseHint: courseHint,
@@ -389,6 +409,7 @@ export const WEBWORK_INJECTED_SYNC_SCRIPT = `
 
 interface RawWebworkSet {
   setName: string;
+  startISO?: string;
   deadlineISO?: string;
   statusText: string;
   courseHint: string;
@@ -449,6 +470,14 @@ export function parseWebworkSyncPayload(
     if (seenKeys.has(dedupeKey)) continue;
     seenKeys.add(dedupeKey);
 
+    let startISO: string | undefined = undefined;
+    if (rawItem.startISO) {
+      const parsedStart = new Date(rawItem.startISO);
+      if (!isNaN(parsedStart.getTime())) {
+        startISO = parsedStart.toISOString();
+      }
+    }
+
     results.push({
       id: `webwork-task-${Date.now()}-${i}`,
       relationKey: matched.relationKey,
@@ -456,6 +485,7 @@ export function parseWebworkSyncPayload(
       courseTitle: matched.courseTitle,
       groupTitle: matched.courseTitle,
       title: `Webwork: ${setName}`,
+      startISO,
       deadlineISO: deadlineDate.toISOString(),
       description: statusText,
       url: rawItem.url || WEBWORK_LOGIN_URL,

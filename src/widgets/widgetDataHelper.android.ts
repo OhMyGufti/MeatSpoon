@@ -12,7 +12,10 @@ import {
   loadCachedCheeseforkCatalog,
   mergeIdenticalCourseGroups,
 } from '../services/cheesefork';
-import { isTaskDismissed } from '../services/moodleSync';
+import {
+  isTaskDismissed,
+  isTaskEffectivelyMinimized,
+} from '../services/moodleSync';
 import {
   DEFAULT_COLOR_PALETTE,
   DEFAULT_PRIMARY_COLOR,
@@ -453,6 +456,13 @@ export async function loadAndroidWidgetSnapshot(
         )
       : []
   );
+  const expandedFutureTaskIdsSet = new Set<string>(
+    Array.isArray(parsed.expandedFutureTaskIds)
+      ? parsed.expandedFutureTaskIds.filter(
+          (id): id is string => typeof id === 'string' && Boolean(id.trim())
+        )
+      : []
+  );
   const groupTasksByCourse = Boolean(parsed.groupTasksByCourse);
   const hiddenKeys: Record<string, boolean> =
     parsed.hiddenKeys && typeof parsed.hiddenKeys === 'object'
@@ -562,14 +572,19 @@ export async function loadAndroidWidgetSnapshot(
       !hiddenKeys[tsk.relationKey]
   );
 
-  // 1b. Resolve all open, visible (non-completed, non-dismissed, non-minimized) tasks for MyTasksWidget
+  // 1b. Resolve all open, visible (non-completed, non-dismissed, non-minimized, non-future-start) tasks for MyTasksWidget
   const nowMs = now.getTime();
   const openVisibleTasks = tasks
     .filter(
       (tsk) =>
         !dismissedTaskIds.includes(tsk.id) &&
         !isTaskDismissed(tsk, dismissedTaskIds) &&
-        !minimizedTaskIdsSet.has(tsk.id)
+        !isTaskEffectivelyMinimized(
+          tsk,
+          nowMs,
+          minimizedTaskIdsSet,
+          expandedFutureTaskIdsSet
+        )
     )
     .sort((a, b) => {
       const msA = new Date(a.deadlineISO).getTime();
