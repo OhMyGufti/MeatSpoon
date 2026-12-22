@@ -16,6 +16,7 @@ import {
   PanResponder,
   GestureResponderEvent,
   Animated,
+  Easing,
   Linking,
   Platform,
   ToastAndroid,
@@ -407,6 +408,248 @@ function formatTaskCountdown(deadlineISO: string, nowMs: number): {
   };
 }
 
+interface PeekScheduleButtonProps {
+  accessibilityLabel: string;
+  isDark: boolean;
+  baseStyle: any;
+  pressedStyle: any;
+  onPeekStart: () => void;
+  onPeekEnd: (immediate?: boolean) => void;
+}
+
+/**
+ * Press-and-hold "Peek on Schedule" button engineered for Mobile Web/PWA (Android Chrome & iOS Safari),
+ * Desktop Web, and Native Android APK:
+ * - Contains zero text/emoji DOM nodes (uses a pure View vector eye icon) so mobile browsers never
+ *   trigger "Touch to Search" or text-selection callouts.
+ * - On Web, intercepts `touchstart` with `{ passive: false }` + `preventDefault()` and `touch-action: none`
+ *   to completely suppress the ~500ms browser long-press haptic vibration, context menu, and `pointercancel`,
+ *   keeping the preview open continuously until the tracked finger (`touchend`) or mouse (`mouseup`) is lifted.
+ * - On Native Android, locks the View responder (`onResponderTerminationRequest={() => false}`) so parent
+ *   `ScrollView`s never steal the hold gesture.
+ */
+const PeekScheduleButton: React.FC<PeekScheduleButtonProps> = ({
+  accessibilityLabel,
+  isDark,
+  baseStyle,
+  pressedStyle,
+  onPeekStart,
+  onPeekEnd,
+}) => {
+  const [localPressed, setLocalPressed] = useState(false);
+  const hostRef = useRef<any>(null);
+  const onPeekStartRef = useRef(onPeekStart);
+  const onPeekEndRef = useRef(onPeekEnd);
+  onPeekStartRef.current = onPeekStart;
+  onPeekEndRef.current = onPeekEnd;
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const el = hostRef.current as HTMLElement | null;
+    if (!el || typeof el.addEventListener !== 'function') return;
+
+    el.style.touchAction = 'none';
+    el.style.userSelect = 'none';
+    (el.style as any).webkitUserSelect = 'none';
+    (el.style as any).webkitTouchCallout = 'none';
+    (el.style as any).webkitTapHighlightColor = 'transparent';
+    el.style.cursor = 'pointer';
+
+    let activeMode: 'touch' | 'mouse' | null = null;
+    let activeTouchId: number | null = null;
+    let lastTouchTimestamp = 0;
+
+    const swallowBrowserGesture = (ev: Event) => {
+      if (ev.cancelable) {
+        ev.preventDefault();
+      }
+    };
+
+    const cleanupWindowSession = () => {
+      window.removeEventListener('touchend', handleWindowTouchEnd, true);
+      window.removeEventListener('touchcancel', handleWindowTouchCancel, true);
+      window.removeEventListener('mouseup', handleWindowMouseUp, true);
+      window.removeEventListener('blur', handleWindowBlur);
+      window.removeEventListener('contextmenu', swallowBrowserGesture, true);
+      window.removeEventListener('selectstart', swallowBrowserGesture, true);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+
+    const finishSession = (immediate: boolean) => {
+      if (!activeMode) return;
+      activeMode = null;
+      activeTouchId = null;
+      cleanupWindowSession();
+      setLocalPressed(false);
+      onPeekEndRef.current(immediate);
+    };
+
+    const handleWindowTouchEnd = (ev: TouchEvent) => {
+      if (activeMode !== 'touch') return;
+      const remaining = ev.touches ? Array.from(ev.touches) : [];
+      const stillDown =
+        activeTouchId !== null
+          ? remaining.some((t) => t.identifier === activeTouchId)
+          : remaining.length > 0;
+      if (!stillDown) {
+        finishSession(false);
+      }
+    };
+
+    const handleWindowTouchCancel = (ev: TouchEvent) => {
+      if (activeMode !== 'touch') return;
+      const remaining = ev.touches ? Array.from(ev.touches) : [];
+      const stillDown =
+        activeTouchId !== null
+          ? remaining.some((t) => t.identifier === activeTouchId)
+          : remaining.length > 0;
+      if (!stillDown) {
+        finishSession(false);
+      }
+    };
+
+    const handleWindowMouseUp = () => {
+      if (activeMode !== 'mouse') return;
+      finishSession(false);
+    };
+
+    const handleWindowBlur = () => {
+      finishSession(true);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        finishSession(true);
+      }
+    };
+
+    const attachWindowSession = () => {
+      window.addEventListener('touchend', handleWindowTouchEnd, true);
+      window.addEventListener('touchcancel', handleWindowTouchCancel, true);
+      window.addEventListener('mouseup', handleWindowMouseUp, true);
+      window.addEventListener('blur', handleWindowBlur);
+      window.addEventListener('contextmenu', swallowBrowserGesture, true);
+      window.addEventListener('selectstart', swallowBrowserGesture, true);
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    };
+
+    const handleTouchStart = (ev: TouchEvent) => {
+      lastTouchTimestamp = Date.now();
+      if (ev.cancelable) {
+        ev.preventDefault();
+      }
+      ev.stopPropagation();
+      if (activeMode) {
+        cleanupWindowSession();
+      }
+      activeMode = 'touch';
+      activeTouchId =
+        ev.changedTouches && ev.changedTouches.length > 0
+          ? ev.changedTouches[0].identifier
+          : null;
+      setLocalPressed(true);
+      attachWindowSession();
+      onPeekStartRef.current();
+    };
+
+    const handleMouseDown = (ev: MouseEvent) => {
+      if (ev.button !== 0) return;
+      if (Date.now() - lastTouchTimestamp < 800) return;
+      if (ev.cancelable) {
+        ev.preventDefault();
+      }
+      ev.stopPropagation();
+      if (activeMode) {
+        cleanupWindowSession();
+      }
+      activeMode = 'mouse';
+      activeTouchId = null;
+      setLocalPressed(true);
+      attachWindowSession();
+      onPeekStartRef.current();
+    };
+
+    const handleElementContextMenu = (ev: Event) => {
+      if (ev.cancelable) {
+        ev.preventDefault();
+      }
+      ev.stopPropagation();
+    };
+
+    el.addEventListener('touchstart', handleTouchStart, { passive: false });
+    el.addEventListener('mousedown', handleMouseDown);
+    el.addEventListener('contextmenu', handleElementContextMenu);
+    el.addEventListener('dragstart', handleElementContextMenu);
+
+    return () => {
+      el.removeEventListener('touchstart', handleTouchStart);
+      el.removeEventListener('mousedown', handleMouseDown);
+      el.removeEventListener('contextmenu', handleElementContextMenu);
+      el.removeEventListener('dragstart', handleElementContextMenu);
+      cleanupWindowSession();
+    };
+  }, []);
+
+  const strokeColor = localPressed
+    ? '#FFFFFF'
+    : isDark
+    ? '#E5E7EB'
+    : '#334155';
+
+  return (
+    <View
+      ref={hostRef}
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      style={[baseStyle, localPressed && pressedStyle]}
+      {...(Platform.OS !== 'web'
+        ? {
+            onStartShouldSetResponder: () => true,
+            onStartShouldSetResponderCapture: () => true,
+            onMoveShouldSetResponder: () => true,
+            onResponderTerminationRequest: () => false,
+            onResponderGrant: () => {
+              setLocalPressed(true);
+              onPeekStartRef.current();
+            },
+            onResponderRelease: () => {
+              setLocalPressed(false);
+              onPeekEndRef.current(false);
+            },
+            onResponderTerminate: () => {
+              setLocalPressed(false);
+              onPeekEndRef.current(false);
+            },
+          }
+        : {})}
+    >
+      {/* Pure View Eye Icon (zero Text/emoji nodes so mobile browsers never invoke text-selection) */}
+      <View
+        pointerEvents="none"
+        style={{
+          width: 19,
+          height: 12,
+          borderRadius: 7,
+          borderWidth: 1.7,
+          borderColor: strokeColor,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <View
+          style={{
+            width: 5.4,
+            height: 5.4,
+            borderRadius: 2.7,
+            backgroundColor: strokeColor,
+          }}
+        />
+      </View>
+    </View>
+  );
+};
+
 export default function App() {
   const { width, height } = useWindowDimensions();
   const isLandscape = width > height;
@@ -693,12 +936,24 @@ export default function App() {
   const webworkWebViewRef = useRef<WebView<{}> | null>(null);
   const [aboutModalVisible, setAboutModalVisible] = useState(false);
   const [searchModalVisible, setSearchModalVisible] = useState(false);
+  const [isPeekingSchedule, setIsPeekingSchedule] = useState(false);
   const [peekGroupPreview, setPeekGroupPreview] = useState<{
     courseId: string;
     courseName: string;
     group: CourseCatalogItem['groups'][0];
     baseColor: string;
   } | null>(null);
+  const isPeekingRef = useRef<boolean>(false);
+  const peekAnimSessionIdRef = useRef<number>(0);
+  const peekAnim = useRef(new Animated.Value(0)).current;
+  const peekModalOpacity = useMemo(
+    () =>
+      peekAnim.interpolate({
+        inputRange: [0, 1],
+        outputRange: [1, 0],
+      }),
+    [peekAnim]
+  );
   const calendarGridScrollRef =
     useRef<React.ComponentRef<typeof ScrollView> | null>(null);
   const [customModalVisible, setCustomModalVisible] = useState(false);
@@ -712,7 +967,7 @@ export default function App() {
   useMenuBackHandler(spoonMenuVisible, () => setSpoonMenuVisible(false));
   useMenuBackHandler(settingsModalVisible, () => setSettingsModalVisible(false));
   useMenuBackHandler(searchModalVisible, () => {
-    setPeekGroupPreview(null);
+    stopPeekSchedulePreview(true);
     setSearchModalVisible(false);
   });
   useMenuBackHandler(!!selectedEvent, () => setSelectedEvent(null));
@@ -3962,10 +4217,59 @@ export default function App() {
     setExpandedCourseId((prev) => (prev === courseId ? null : courseId));
   };
 
-  // Safety guards so press-and-hold "Peek on Schedule" can never get stuck in transparent mode
-  useEffect(() => {
-    if (!searchModalVisible && peekGroupPreview) {
+  const startPeekSchedulePreview = (preview: {
+    courseId: string;
+    courseName: string;
+    group: CourseCatalogItem['groups'][0];
+    baseColor: string;
+  }) => {
+    peekAnimSessionIdRef.current += 1;
+    isPeekingRef.current = true;
+    setIsPeekingSchedule(true);
+    setPeekGroupPreview(preview);
+    peekAnim.stopAnimation();
+    Animated.timing(peekAnim, {
+      toValue: 1,
+      duration: 170,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  };
+
+  const stopPeekSchedulePreview = (immediate = false) => {
+    if (!isPeekingRef.current && !immediate) {
+      return;
+    }
+    const animId = ++peekAnimSessionIdRef.current;
+    isPeekingRef.current = false;
+    setIsPeekingSchedule(false);
+    peekAnim.stopAnimation();
+
+    if (immediate) {
+      peekAnim.setValue(0);
       setPeekGroupPreview(null);
+      return;
+    }
+
+    Animated.timing(peekAnim, {
+      toValue: 0,
+      duration: 170,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (peekAnimSessionIdRef.current === animId && !isPeekingRef.current) {
+        if (!finished) {
+          peekAnim.setValue(0);
+        }
+        setPeekGroupPreview(null);
+      }
+    });
+  };
+
+  // Safety guards so press-and-hold "Peek on Schedule" can never get stuck transparent or half-faded
+  useEffect(() => {
+    if (!searchModalVisible && (isPeekingRef.current || peekGroupPreview)) {
+      stopPeekSchedulePreview(true);
     }
   }, [searchModalVisible, peekGroupPreview]);
 
@@ -3973,7 +4277,7 @@ export default function App() {
     if (!peekGroupPreview) return;
 
     // Auto-scroll Weekly Schedule grid so the previewed group's session(s) are clearly visible in the viewport
-    if (peekGroupPreview.group.sessions.length > 0) {
+    if (isPeekingSchedule && peekGroupPreview.group.sessions.length > 0) {
       const minStart = Math.max(
         START_HOUR,
         Math.min(...peekGroupPreview.group.sessions.map((s) => s.startHour))
@@ -3993,37 +4297,23 @@ export default function App() {
       });
     }
 
+    if (!isPeekingSchedule) return;
+
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState !== 'active') {
-        setPeekGroupPreview(null);
+        stopPeekSchedulePreview(true);
       }
     });
-
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      const clearPeek = () => setPeekGroupPreview(null);
-      window.addEventListener('mouseup', clearPeek);
-      window.addEventListener('pointerup', clearPeek);
-      window.addEventListener('pointercancel', clearPeek);
-      window.addEventListener('touchend', clearPeek);
-      window.addEventListener('touchcancel', clearPeek);
-      window.addEventListener('blur', clearPeek);
-      window.addEventListener('contextmenu', clearPeek);
-      return () => {
-        appStateSub.remove();
-        window.removeEventListener('mouseup', clearPeek);
-        window.removeEventListener('pointerup', clearPeek);
-        window.removeEventListener('pointercancel', clearPeek);
-        window.removeEventListener('touchend', clearPeek);
-        window.removeEventListener('touchcancel', clearPeek);
-        window.removeEventListener('blur', clearPeek);
-        window.removeEventListener('contextmenu', clearPeek);
-      };
-    }
 
     return () => {
       appStateSub.remove();
     };
-  }, [peekGroupPreview, pixelsPerHour, calendarAreaSize.height]);
+  }, [
+    isPeekingSchedule,
+    peekGroupPreview,
+    pixelsPerHour,
+    calendarAreaSize.height,
+  ]);
 
   // Check whether a specific (possibly merged) course group is currently in the user's schedule
   const isCourseGroupAdded = (
@@ -6217,7 +6507,7 @@ export default function App() {
                                   : 'rgba(15, 23, 42, 0.84)';
 
                                 return (
-                                  <View
+                                  <Animated.View
                                     key={`peek-${peekGroupPreview.courseId}-${peekGroupPreview.group.type}-${peekGroupPreview.group.groupId}-${dayIndex}-${pIdx}`}
                                     pointerEvents="none"
                                     style={[
@@ -6227,6 +6517,7 @@ export default function App() {
                                         height: previewHeight,
                                         backgroundColor: fillCol,
                                         borderColor: borderCol,
+                                        opacity: peekAnim,
                                       },
                                     ]}
                                   >
@@ -6257,7 +6548,7 @@ export default function App() {
                                         {formatHour(s.endHour)}
                                       </Text>
                                     </View>
-                                  </View>
+                                  </Animated.View>
                                 );
                               })}
                         </View>
@@ -6856,55 +7147,38 @@ export default function App() {
           transparent
           animationType="slide"
           onRequestClose={() => {
-            setPeekGroupPreview(null);
+            stopPeekSchedulePreview(true);
             setSearchModalVisible(false);
           }}
         >
-          <SafeAreaProvider
-            style={
-              peekGroupPreview
-                ? { opacity: 0, backgroundColor: 'transparent' }
-                : { backgroundColor: appTheme.surfaceBg }
-            }
-          >
-            <SafeAreaView
-              style={[
-                styles.modalContainer,
-                peekGroupPreview && {
-                  opacity: 0,
-                  backgroundColor: 'transparent',
-                },
-              ]}
-              edges={['top', 'left', 'right', 'bottom']}
-              onTouchEnd={() => {
-                if (peekGroupPreview) setPeekGroupPreview(null);
-              }}
-              onTouchCancel={() => {
-                if (peekGroupPreview) setPeekGroupPreview(null);
-              }}
-            >
-              <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>{t.addTechnionCoursesTitle}</Text>
-                <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
-                  <TouchableOpacity
-                    style={[styles.btn, { backgroundColor: '#F59E0B' }]}
-                    onPress={() => handleSyncCheesefork(false)}
-                    disabled={loadingLiveCatalog}
-                  >
-                    <Text style={styles.btnText}>
-                      {loadingLiveCatalog ? t.syncingCheesefork : t.btnSyncCheesefork}
-                    </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => {
-                      setPeekGroupPreview(null);
-                      setSearchModalVisible(false);
-                    }}
-                  >
-                    <Text style={styles.closeText}>{t.btnClose}</Text>
-                  </TouchableOpacity>
+          <SafeAreaProvider style={{ backgroundColor: 'transparent' }}>
+            <Animated.View style={{ flex: 1, opacity: peekModalOpacity }}>
+              <SafeAreaView
+                style={styles.modalContainer}
+                edges={['top', 'left', 'right', 'bottom']}
+              >
+                <View style={styles.modalHeader}>
+                  <Text style={styles.modalTitle}>{t.addTechnionCoursesTitle}</Text>
+                  <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+                    <TouchableOpacity
+                      style={[styles.btn, { backgroundColor: '#F59E0B' }]}
+                      onPress={() => handleSyncCheesefork(false)}
+                      disabled={loadingLiveCatalog}
+                    >
+                      <Text style={styles.btnText}>
+                        {loadingLiveCatalog ? t.syncingCheesefork : t.btnSyncCheesefork}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => {
+                        stopPeekSchedulePreview(true);
+                        setSearchModalVisible(false);
+                      }}
+                    >
+                      <Text style={styles.closeText}>{t.btnClose}</Text>
+                    </TouchableOpacity>
+                  </View>
                 </View>
-              </View>
 
               <TextInput
                 style={styles.searchInput}
@@ -6951,7 +7225,7 @@ export default function App() {
                   </Text>
                 </View>
               ) : (
-                <ScrollView scrollEnabled={!peekGroupPreview}>
+                <ScrollView scrollEnabled={!isPeekingSchedule}>
                   {filteredCatalog.slice(0, 100).map((course, cIdx) => {
                     const isExpanded = expandedCourseId === course.courseId;
 
@@ -7096,44 +7370,29 @@ export default function App() {
                                         </View>
 
                                         <View style={styles.groupRowActions}>
-                                          <Pressable
-                                            accessibilityRole="button"
+                                          <PeekScheduleButton
                                             accessibilityLabel={
                                               t.peekScheduleA11y
                                             }
-                                            unstable_pressDelay={0}
-                                            hitSlop={{
-                                              top: 6,
-                                              bottom: 6,
-                                              left: 4,
-                                              right: 4,
-                                            }}
-                                            onPressIn={() =>
-                                              setPeekGroupPreview({
+                                            isDark={appTheme.isDark}
+                                            baseStyle={styles.peekGroupBtn}
+                                            pressedStyle={
+                                              styles.peekGroupBtnPressed
+                                            }
+                                            onPeekStart={() =>
+                                              startPeekSchedulePreview({
                                                 courseId: course.courseId,
                                                 courseName: course.name,
                                                 group: grp,
                                                 baseColor: previewBaseColor,
                                               })
                                             }
-                                            onPressOut={() =>
-                                              setPeekGroupPreview(null)
+                                            onPeekEnd={(immediate) =>
+                                              stopPeekSchedulePreview(
+                                                Boolean(immediate)
+                                              )
                                             }
-                                            style={({ pressed }) => [
-                                              styles.peekGroupBtn,
-                                              pressed &&
-                                                styles.peekGroupBtnPressed,
-                                              Platform.OS === 'web' &&
-                                                ({
-                                                  userSelect: 'none',
-                                                  cursor: 'pointer',
-                                                } as any),
-                                            ]}
-                                          >
-                                            <Text style={styles.peekGroupBtnIcon}>
-                                              👁️
-                                            </Text>
-                                          </Pressable>
+                                          />
 
                                           <TouchableOpacity
                                             style={[
@@ -7177,7 +7436,8 @@ export default function App() {
                   })}
                 </ScrollView>
               )}
-            </SafeAreaView>
+              </SafeAreaView>
+            </Animated.View>
           </SafeAreaProvider>
         </Modal>
 
