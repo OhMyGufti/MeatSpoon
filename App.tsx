@@ -6,6 +6,7 @@ import {
   View,
   ScrollView,
   TouchableOpacity,
+  Pressable,
   Modal,
   TextInput,
   ActivityIndicator,
@@ -149,6 +150,20 @@ const MIN_PIXELS_PER_HOUR = 36;
 const MAX_PIXELS_PER_HOUR = 140;
 const FLOATING_BTN_SIZE = 50;
 const FLOATING_EDGE_PADDING = 14;
+const CONFLICT_TIME_EPS = 1e-4;
+
+function hexToRgbaAlpha(hexColor: string, alpha: number): string {
+  const clean = (hexColor || '#3B82F6').replace(/^#/, '').trim();
+  if (clean.length === 6) {
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
+      return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    }
+  }
+  return `rgba(59, 130, 246, ${alpha})`;
+}
 
 type FloatingCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 
@@ -678,6 +693,14 @@ export default function App() {
   const webworkWebViewRef = useRef<WebView<{}> | null>(null);
   const [aboutModalVisible, setAboutModalVisible] = useState(false);
   const [searchModalVisible, setSearchModalVisible] = useState(false);
+  const [peekGroupPreview, setPeekGroupPreview] = useState<{
+    courseId: string;
+    courseName: string;
+    group: CourseCatalogItem['groups'][0];
+    baseColor: string;
+  } | null>(null);
+  const calendarGridScrollRef =
+    useRef<React.ComponentRef<typeof ScrollView> | null>(null);
   const [customModalVisible, setCustomModalVisible] = useState(false);
   const [taskModalVisible, setTaskModalVisible] = useState(false);
   const [backupModalVisible, setBackupModalVisible] = useState(false);
@@ -688,7 +711,10 @@ export default function App() {
   // Platform-Specific Back Button Handling across all menus & modals (Native APK & Web PWA)
   useMenuBackHandler(spoonMenuVisible, () => setSpoonMenuVisible(false));
   useMenuBackHandler(settingsModalVisible, () => setSettingsModalVisible(false));
-  useMenuBackHandler(searchModalVisible, () => setSearchModalVisible(false));
+  useMenuBackHandler(searchModalVisible, () => {
+    setPeekGroupPreview(null);
+    setSearchModalVisible(false);
+  });
   useMenuBackHandler(!!selectedEvent, () => setSelectedEvent(null));
   useMenuBackHandler(customModalVisible, () => setCustomModalVisible(false));
   useMenuBackHandler(autoBuilderModalVisible, () =>
@@ -3936,6 +3962,69 @@ export default function App() {
     setExpandedCourseId((prev) => (prev === courseId ? null : courseId));
   };
 
+  // Safety guards so press-and-hold "Peek on Schedule" can never get stuck in transparent mode
+  useEffect(() => {
+    if (!searchModalVisible && peekGroupPreview) {
+      setPeekGroupPreview(null);
+    }
+  }, [searchModalVisible, peekGroupPreview]);
+
+  useEffect(() => {
+    if (!peekGroupPreview) return;
+
+    // Auto-scroll Weekly Schedule grid so the previewed group's session(s) are clearly visible in the viewport
+    if (peekGroupPreview.group.sessions.length > 0) {
+      const minStart = Math.max(
+        START_HOUR,
+        Math.min(...peekGroupPreview.group.sessions.map((s) => s.startHour))
+      );
+      const maxEnd = Math.min(
+        END_HOUR,
+        Math.max(...peekGroupPreview.group.sessions.map((s) => s.endHour))
+      );
+      const midPx = ((minStart + maxEnd) / 2 - START_HOUR) * pixelsPerHour;
+      const viewportH = Math.max(240, (calendarAreaSize.height || 460) - 56);
+      const targetScrollY = Math.max(0, midPx - viewportH / 2);
+      requestAnimationFrame(() => {
+        calendarGridScrollRef.current?.scrollTo({
+          y: targetScrollY,
+          animated: false,
+        });
+      });
+    }
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') {
+        setPeekGroupPreview(null);
+      }
+    });
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const clearPeek = () => setPeekGroupPreview(null);
+      window.addEventListener('mouseup', clearPeek);
+      window.addEventListener('pointerup', clearPeek);
+      window.addEventListener('pointercancel', clearPeek);
+      window.addEventListener('touchend', clearPeek);
+      window.addEventListener('touchcancel', clearPeek);
+      window.addEventListener('blur', clearPeek);
+      window.addEventListener('contextmenu', clearPeek);
+      return () => {
+        appStateSub.remove();
+        window.removeEventListener('mouseup', clearPeek);
+        window.removeEventListener('pointerup', clearPeek);
+        window.removeEventListener('pointercancel', clearPeek);
+        window.removeEventListener('touchend', clearPeek);
+        window.removeEventListener('touchcancel', clearPeek);
+        window.removeEventListener('blur', clearPeek);
+        window.removeEventListener('contextmenu', clearPeek);
+      };
+    }
+
+    return () => {
+      appStateSub.remove();
+    };
+  }, [peekGroupPreview, pixelsPerHour, calendarAreaSize.height]);
+
   // Check whether a specific (possibly merged) course group is currently in the user's schedule
   const isCourseGroupAdded = (
     courseId: string,
@@ -3943,12 +4032,68 @@ export default function App() {
   ): boolean => {
     const rawIds = group.rawGroupIds || [];
     return events.some((e) => {
-      if (e.courseId !== courseId || e.type !== group.type) return false;
+      if (!doesCourseIdMatch(e.courseId, courseId) || e.type !== group.type) {
+        return false;
+      }
       if (e.groupId === group.groupId) return true;
       const cleanEventGroup = (e.groupId || '').replace(/[\[\]]/g, '').trim();
       return rawIds.includes(cleanEventGroup);
     });
   };
+
+  // Active recurring weekly schedule events used for overlap / conflict checks
+  const activeWeeklyScheduleEvents = useMemo(
+    () =>
+      events.filter(
+        (e) =>
+          e.type !== 'Exam' &&
+          e.type !== 'Task' &&
+          !hiddenKeys[getEventRelationKey(e)]
+      ),
+    [events, hiddenKeys]
+  );
+
+  // Strict time-range overlap check (`startA < endB && startB < endA`; exact boundary touches are NOT conflicts)
+  const doesSessionConflictWithSchedule = (
+    day: DayOfWeek,
+    startHour: number,
+    endHour: number,
+    ignoreGroup?: {
+      courseId: string;
+      type: CourseCatalogItem['groups'][0]['type'];
+      groupId: string;
+      rawGroupIds?: string[];
+    }
+  ): boolean => {
+    return activeWeeklyScheduleEvents.some((ev) => {
+      if (ev.day !== day) return false;
+      if (ignoreGroup) {
+        const sameCourseAndType =
+          doesCourseIdMatch(ev.courseId, ignoreGroup.courseId) &&
+          ev.type === ignoreGroup.type;
+        if (sameCourseAndType) {
+          if (ev.groupId === ignoreGroup.groupId) return false;
+          const cleanEvGroup = (ev.groupId || '')
+            .replace(/[\[\]]/g, '')
+            .trim();
+          if ((ignoreGroup.rawGroupIds || []).includes(cleanEvGroup)) {
+            return false;
+          }
+        }
+      }
+      return (
+        startHour < ev.endHour - CONFLICT_TIME_EPS &&
+        ev.startHour < endHour - CONFLICT_TIME_EPS
+      );
+    });
+  };
+
+  const hasCourseGroupScheduleConflict = (
+    group: CourseCatalogItem['groups'][0]
+  ): boolean =>
+    group.sessions.some((s) =>
+      doesSessionConflictWithSchedule(s.day, s.startHour, s.endHour)
+    );
 
   // Persistent Toggle: Add or Remove a Course Group without confirmation alerts or duplicates
   const toggleCourseGroup = (
@@ -3960,7 +4105,9 @@ export default function App() {
     const rawIds = group.rawGroupIds || [];
 
     const matchesGroupEvent = (e: ScheduleEvent) => {
-      if (e.courseId !== course.courseId || e.type !== group.type) return false;
+      if (!doesCourseIdMatch(e.courseId, course.courseId) || e.type !== group.type) {
+        return false;
+      }
       if (e.groupId === group.groupId) return true;
       const cleanEventGroup = (e.groupId || '').replace(/[\[\]]/g, '').trim();
       return rawIds.includes(cleanEventGroup);
@@ -5692,7 +5839,7 @@ export default function App() {
 
             <View style={styles.weekRangeCenter}>
               <Text style={styles.weekRangeTitle}>
-                {calendarViewMode === 'month'
+                {calendarViewMode === 'month' && !peekGroupPreview
                   ? `📅 ${
                       t.monthNames[currentMonthStart.getMonth()] || ''
                     } ${currentMonthStart.getFullYear()} ${t.rtlMonthIndicator}`
@@ -5804,7 +5951,7 @@ export default function App() {
               ]}
               {...pinchPanResponder.panHandlers}
             >
-            {calendarViewMode === 'week' ? (
+            {calendarViewMode === 'week' || Boolean(peekGroupPreview) ? (
               <>
                 {/* FEATURE 1: RTL DATE-AWARE DAY HEADERS + TOP-LEFT VIEW TOGGLE + PINNED ALL-DAY COURSE TASKS */}
                 <View style={styles.dayHeaderRow}>
@@ -5899,6 +6046,7 @@ export default function App() {
 
                 {/* WEEKLY SCHEDULE GRID WITH RTL COLUMNS, TAP-TO-CREATE & CURRENT TIME INDICATOR */}
                 <ScrollView
+                  ref={calendarGridScrollRef}
                   nativeID="meatspoon-calendar-scroll"
                   style={styles.gridScroll}
                   scrollEnabled={!isPinching}
@@ -6017,6 +6165,101 @@ export default function App() {
                               />
                             );
                           })}
+
+                          {/* Press-and-Hold "Peek on Schedule" Dashed Preview Overlay */}
+                          {peekGroupPreview &&
+                            peekGroupPreview.group.sessions
+                              .filter((s) => s.day === dayIndex)
+                              .map((s, pIdx) => {
+                                const clampedStart = Math.max(
+                                  START_HOUR,
+                                  Math.min(END_HOUR - 0.5, s.startHour)
+                                );
+                                const clampedEnd = Math.max(
+                                  clampedStart + 0.5,
+                                  Math.min(END_HOUR, s.endHour)
+                                );
+                                const previewTop =
+                                  (clampedStart - START_HOUR) * pixelsPerHour;
+                                const previewHeight = Math.max(
+                                  26,
+                                  (clampedEnd - clampedStart) * pixelsPerHour
+                                );
+                                const isConflicting =
+                                  doesSessionConflictWithSchedule(
+                                    s.day,
+                                    s.startHour,
+                                    s.endHour,
+                                    {
+                                      courseId: peekGroupPreview.courseId,
+                                      type: peekGroupPreview.group.type,
+                                      groupId: peekGroupPreview.group.groupId,
+                                      rawGroupIds:
+                                        peekGroupPreview.group.rawGroupIds,
+                                    }
+                                  );
+                                const borderCol = isConflicting
+                                  ? '#EF4444'
+                                  : adjustHexLightness(
+                                      peekGroupPreview.baseColor,
+                                      appTheme.isDark ? 0.14 : -0.16
+                                    );
+                                const fillCol = isConflicting
+                                  ? appTheme.isDark
+                                    ? 'rgba(239, 68, 68, 0.40)'
+                                    : 'rgba(239, 68, 68, 0.28)'
+                                  : hexToRgbaAlpha(
+                                      peekGroupPreview.baseColor,
+                                      appTheme.isDark ? 0.38 : 0.30
+                                    );
+                                const chipBgCol = isConflicting
+                                  ? 'rgba(153, 27, 27, 0.90)'
+                                  : 'rgba(15, 23, 42, 0.84)';
+
+                                return (
+                                  <View
+                                    key={`peek-${peekGroupPreview.courseId}-${peekGroupPreview.group.type}-${peekGroupPreview.group.groupId}-${dayIndex}-${pIdx}`}
+                                    pointerEvents="none"
+                                    style={[
+                                      styles.peekOverlayBlock,
+                                      {
+                                        top: previewTop,
+                                        height: previewHeight,
+                                        backgroundColor: fillCol,
+                                        borderColor: borderCol,
+                                      },
+                                    ]}
+                                  >
+                                    <View
+                                      style={[
+                                        styles.peekOverlayLabelBox,
+                                        { backgroundColor: chipBgCol },
+                                      ]}
+                                    >
+                                      <Text
+                                        style={styles.peekOverlayTitleText}
+                                        numberOfLines={1}
+                                      >
+                                        {isConflicting
+                                          ? `${t.peekConflictTag} • `
+                                          : ''}
+                                        {peekGroupPreview.courseName}
+                                      </Text>
+                                      <Text
+                                        style={styles.peekOverlayTimeText}
+                                        numberOfLines={1}
+                                      >
+                                        {t.formatEventTypeLabel(
+                                          peekGroupPreview.group.type
+                                        )}{' '}
+                                        {peekGroupPreview.group.groupId} •{' '}
+                                        {formatHour(s.startHour)}–
+                                        {formatHour(s.endHour)}
+                                      </Text>
+                                    </View>
+                                  </View>
+                                );
+                              })}
                         </View>
                       );
                     })}
@@ -6610,13 +6853,35 @@ export default function App() {
         {/* MODAL 1: COURSE SEARCH, MERGED IDENTICAL GROUPS, SPECIAL FILTERS & AI RATINGS */}
         <Modal
           visible={searchModalVisible}
+          transparent
           animationType="slide"
-          onRequestClose={() => setSearchModalVisible(false)}
+          onRequestClose={() => {
+            setPeekGroupPreview(null);
+            setSearchModalVisible(false);
+          }}
         >
-          <SafeAreaProvider>
+          <SafeAreaProvider
+            style={
+              peekGroupPreview
+                ? { opacity: 0, backgroundColor: 'transparent' }
+                : { backgroundColor: appTheme.surfaceBg }
+            }
+          >
             <SafeAreaView
-              style={styles.modalContainer}
+              style={[
+                styles.modalContainer,
+                peekGroupPreview && {
+                  opacity: 0,
+                  backgroundColor: 'transparent',
+                },
+              ]}
               edges={['top', 'left', 'right', 'bottom']}
+              onTouchEnd={() => {
+                if (peekGroupPreview) setPeekGroupPreview(null);
+              }}
+              onTouchCancel={() => {
+                if (peekGroupPreview) setPeekGroupPreview(null);
+              }}
             >
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>{t.addTechnionCoursesTitle}</Text>
@@ -6630,7 +6895,12 @@ export default function App() {
                       {loadingLiveCatalog ? t.syncingCheesefork : t.btnSyncCheesefork}
                     </Text>
                   </TouchableOpacity>
-                  <TouchableOpacity onPress={() => setSearchModalVisible(false)}>
+                  <TouchableOpacity
+                    onPress={() => {
+                      setPeekGroupPreview(null);
+                      setSearchModalVisible(false);
+                    }}
+                  >
                     <Text style={styles.closeText}>{t.btnClose}</Text>
                   </TouchableOpacity>
                 </View>
@@ -6681,7 +6951,7 @@ export default function App() {
                   </Text>
                 </View>
               ) : (
-                <ScrollView>
+                <ScrollView scrollEnabled={!peekGroupPreview}>
                   {filteredCatalog.slice(0, 100).map((course, cIdx) => {
                     const isExpanded = expandedCourseId === course.courseId;
 
@@ -6754,6 +7024,27 @@ export default function App() {
                                       course.courseId,
                                       grp
                                     );
+                                    const hasConflict =
+                                      !isAdded &&
+                                      hasCourseGroupScheduleConflict(grp);
+                                    const statusDotColor = isAdded
+                                      ? '#3B82F6'
+                                      : hasConflict
+                                      ? '#EF4444'
+                                      : '#22C55E';
+                                    const existingCourseEvent = events.find(
+                                      (e) =>
+                                        doesCourseIdMatch(
+                                          e.courseId,
+                                          course.courseId
+                                        )
+                                    );
+                                    const previewBaseColor =
+                                      existingCourseEvent?.color ||
+                                      activeColorPalette[
+                                        cIdx % activeColorPalette.length
+                                      ] ||
+                                      section.accentColor;
 
                                     return (
                                       <View
@@ -6767,10 +7058,29 @@ export default function App() {
                                         ]}
                                       >
                                         <View style={{ flex: 1 }}>
-                                          {/* Feature 2: Merged identical groups displayed as e.g. "[10], [11], [12]" */}
-                                          <Text style={styles.groupTitle}>
-                                            {t.groupRowTitle(grp.groupId, grp.lecturer)}
-                                          </Text>
+                                          {/* Live 3-State Status Dot (Blue = added, Red = conflict, Green = free) + Group Title */}
+                                          <View style={styles.groupTitleRow}>
+                                            <View
+                                              style={[
+                                                styles.groupStatusDot,
+                                                {
+                                                  backgroundColor:
+                                                    statusDotColor,
+                                                },
+                                              ]}
+                                            />
+                                            <Text
+                                              style={[
+                                                styles.groupTitle,
+                                                { flex: 1 },
+                                              ]}
+                                            >
+                                              {t.groupRowTitle(
+                                                grp.groupId,
+                                                grp.lecturer
+                                              )}
+                                            </Text>
+                                          </View>
                                           <Text style={styles.groupSessions}>
                                             {grp.sessions
                                               .map(
@@ -6785,32 +7095,76 @@ export default function App() {
                                           </Text>
                                         </View>
 
-                                        <TouchableOpacity
-                                          style={[
-                                            styles.toggleGroupBtn,
-                                            isAdded
-                                              ? styles.removeGroupBtn
-                                              : styles.addGroupBtn,
-                                          ]}
-                                          onPress={() =>
-                                            toggleCourseGroup(
-                                              course,
-                                              grp,
-                                              activeColorPalette[
-                                                cIdx % activeColorPalette.length
-                                              ]
-                                            )
-                                          }
-                                        >
-                                          <Text
-                                            style={[
-                                              styles.btnText,
-                                              isAdded && styles.removeBtnText,
+                                        <View style={styles.groupRowActions}>
+                                          <Pressable
+                                            accessibilityRole="button"
+                                            accessibilityLabel={
+                                              t.peekScheduleA11y
+                                            }
+                                            unstable_pressDelay={0}
+                                            hitSlop={{
+                                              top: 6,
+                                              bottom: 6,
+                                              left: 4,
+                                              right: 4,
+                                            }}
+                                            onPressIn={() =>
+                                              setPeekGroupPreview({
+                                                courseId: course.courseId,
+                                                courseName: course.name,
+                                                group: grp,
+                                                baseColor: previewBaseColor,
+                                              })
+                                            }
+                                            onPressOut={() =>
+                                              setPeekGroupPreview(null)
+                                            }
+                                            style={({ pressed }) => [
+                                              styles.peekGroupBtn,
+                                              pressed &&
+                                                styles.peekGroupBtnPressed,
+                                              Platform.OS === 'web' &&
+                                                ({
+                                                  userSelect: 'none',
+                                                  cursor: 'pointer',
+                                                } as any),
                                             ]}
                                           >
-                                            {isAdded ? t.btnRemoveGroup : t.btnAddGroup}
-                                          </Text>
-                                        </TouchableOpacity>
+                                            <Text style={styles.peekGroupBtnIcon}>
+                                              👁️
+                                            </Text>
+                                          </Pressable>
+
+                                          <TouchableOpacity
+                                            style={[
+                                              styles.toggleGroupBtn,
+                                              isAdded
+                                                ? styles.removeGroupBtn
+                                                : styles.addGroupBtn,
+                                            ]}
+                                            onPress={() =>
+                                              toggleCourseGroup(
+                                                course,
+                                                grp,
+                                                activeColorPalette[
+                                                  cIdx %
+                                                    activeColorPalette.length
+                                                ]
+                                              )
+                                            }
+                                          >
+                                            <Text
+                                              style={[
+                                                styles.btnText,
+                                                isAdded && styles.removeBtnText,
+                                              ]}
+                                            >
+                                              {isAdded
+                                                ? t.btnRemoveGroup
+                                                : t.btnAddGroup}
+                                            </Text>
+                                          </TouchableOpacity>
+                                        </View>
                                       </View>
                                     );
                                   })}
@@ -11239,6 +11593,20 @@ function createAppStyles(
       borderTopWidth: 1,
       borderColor: theme.borderColor,
     },
+    groupTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+    },
+    groupStatusDot: {
+      width: 9,
+      height: 9,
+      borderRadius: 4.5,
+      borderWidth: 1,
+      borderColor: theme.isDark
+        ? 'rgba(255,255,255,0.28)'
+        : 'rgba(15,23,42,0.16)',
+    },
     groupTitle: {
       fontWeight: '600',
       fontSize: 13,
@@ -11249,13 +11617,65 @@ function createAppStyles(
       color: theme.textSecondary,
       marginVertical: 2,
     },
+    groupRowActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      marginLeft: 8,
+    },
+    peekGroupBtn: {
+      width: 36,
+      height: 34,
+      borderRadius: 6,
+      backgroundColor: theme.cardAltBg,
+      borderWidth: 1,
+      borderColor: theme.borderColor,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    peekGroupBtnPressed: {
+      backgroundColor: '#2563EB',
+      borderColor: '#60A5FA',
+    },
+    peekGroupBtnIcon: {
+      fontSize: 15,
+    },
     toggleGroupBtn: {
       paddingHorizontal: 12,
       paddingVertical: 8,
       borderRadius: 6,
-      marginLeft: 8,
       minWidth: 74,
       alignItems: 'center',
+    },
+    peekOverlayBlock: {
+      position: 'absolute',
+      left: 2,
+      right: 2,
+      borderRadius: 6,
+      borderWidth: 2.5,
+      borderStyle: 'dashed',
+      padding: 3,
+      zIndex: 35,
+      elevation: 14,
+      overflow: 'hidden',
+    },
+    peekOverlayLabelBox: {
+      borderRadius: 4,
+      paddingHorizontal: 5,
+      paddingVertical: 2.5,
+    },
+    peekOverlayTitleText: {
+      color: '#FFFFFF',
+      fontSize: 9.5,
+      fontWeight: '800',
+      lineHeight: 12,
+    },
+    peekOverlayTimeText: {
+      color: '#F3F4F6',
+      fontSize: 8.5,
+      fontWeight: '700',
+      lineHeight: 11,
+      fontVariant: ['tabular-nums'],
     },
     addGroupBtn: {
       backgroundColor: '#2563EB',

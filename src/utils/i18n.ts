@@ -710,6 +710,10 @@ export function getAppStrings(lang: AppLanguage) {
     addGroupBtn: isHe ? 'הוסף' : 'ADD',
     btnAddGroup: isHe ? 'הוסף' : 'ADD',
     removeGroupBtn: isHe ? 'הסר' : 'REMOVE',
+    peekScheduleA11y: isHe
+      ? 'החזק לתצוגה מקדימה במערכת'
+      : 'Hold to preview on schedule',
+    peekConflictTag: isHe ? '⚠️ חפיפה' : '⚠️ Conflict',
     btnRemoveGroup: isHe ? 'הסר' : 'REMOVE',
     groupWord: isHe ? 'קבוצה' : 'Group',
 
